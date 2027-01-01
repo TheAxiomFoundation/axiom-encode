@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from axiom_encode.edition_address import place_in_the_law
+
 from .us_code_source_labels import read_unit_source_label
 
 _CAPITALS = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -36,7 +38,7 @@ _OTHER_MARK_OPENS = re.compile(r"[‘‚‛„‟«‹]|``|(?<!\w)'")
 
 def _labels_under(corpus_citation_path: str) -> tuple[str, ...]:
     for address, labels in _LEVELS:
-        if address.fullmatch(corpus_citation_path or ""):
+        if address.fullmatch(place_in_the_law(corpus_citation_path or "")):
             return labels
     return ()
 
@@ -92,7 +94,7 @@ def item_that_opens(
     ):
         return None
     before = text[: items[0].start()]
-    own = corpus_citation_path.rsplit("/", 1)[1]
+    own = place_in_the_law(corpus_citation_path).rsplit("/", 1)[1]
     if any(line["label"] != own for line in _LINE_LABEL.finditer(before)):
         return None
     if _TWO_LABELS_OPEN_A_LINE.search(before):

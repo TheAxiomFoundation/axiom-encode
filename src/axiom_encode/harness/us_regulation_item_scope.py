@@ -21,6 +21,7 @@ from axiom_encode.cfr_block_outline import (
     cfr_block_outline,
     cfr_block_path_span,
 )
+from axiom_encode.edition_address import own_address_as_place, place_in_the_law
 
 Chain = tuple[str, ...]
 Span = tuple[int, int]
@@ -87,7 +88,7 @@ def _is_under(chain: Chain, above: Chain) -> bool:
 
 
 def _unit(corpus_citation_path: str) -> tuple[re.Match[str], Chain] | None:
-    match = _UNIT.fullmatch(corpus_citation_path or "")
+    match = _UNIT.fullmatch(place_in_the_law(corpus_citation_path or ""))
     if match is None:
         return None
     return match, tuple(part for part in match["path"].split("/") if part)
@@ -148,7 +149,7 @@ def cited_provisions(
         rf"|us/regulation/{title}/{part}/{section})"
         rf"(?P<path>(?:/[A-Za-z0-9]{{1,6}})*)(?P<chain>(?:{_LABEL})*)"
     )
-    text = rule_source.strip().rstrip(".")
+    text = own_address_as_place(rule_source, corpus_citation_path).strip().rstrip(".")
     found: list[CitedProvision] = []
 
     def add(chain: Chain) -> bool:

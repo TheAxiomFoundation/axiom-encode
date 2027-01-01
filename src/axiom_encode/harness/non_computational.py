@@ -76,6 +76,7 @@ from typing import Any, Callable, Mapping, Sequence
 import yaml
 
 from axiom_encode.checks import ValidationIssue, declare_check
+from axiom_encode.edition_address import place_in_the_law
 
 #: The outcome value used in the encode outcome, the run log, the queue
 #: summary and EncodeBench.
@@ -645,8 +646,8 @@ def corpus_sibling_headings(
     parent = sibling_parent(corpus_citation_path)
     if parent is None:
         return ()
-    path = corpus_citation_path
-    parts = path.split("/")
+    place = place_in_the_law(corpus_citation_path)
+    parts = corpus_citation_path.split("/")
     try:
         # Containers too: a sibling section's heading is release metadata.
         rows = iter_active_local_corpus_rows(
@@ -658,7 +659,7 @@ def corpus_sibling_headings(
         return tuple(
             record.heading.strip()
             for record in rows
-            if record.row.citation_path != path
+            if place_in_the_law(record.row.citation_path) != place
             and record.row.citation_path.rpartition("/")[0] == parent
             and isinstance(record.heading, str)
             and record.heading.strip()

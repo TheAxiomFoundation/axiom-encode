@@ -75,6 +75,7 @@ from axiom_encode.constants import (
     RULESPEC_FILE_SUFFIX,
     RULESPEC_TEST_FILE_SUFFIX,
 )
+from axiom_encode.edition_address import file_at_its_place, place_in_the_law
 from axiom_encode.encode_timing import (
     PHASE_ARTIFACT_REPAIR,
     PHASE_CANDIDATE_VALIDATION,
@@ -2776,7 +2777,7 @@ def _target_document_identifiers(
         exact_structured.add(
             _normalized_relation_text(identifier_row.row.citation_path)
         )
-    citation_segments = target_citation_path.split("/")[2:]
+    citation_segments = place_in_the_law(target_citation_path).split("/")[2:]
     for index, segment in enumerate(citation_segments):
         segment_tokens = _normalized_tokens(segment)
         is_numbered_legal_locator = segment_tokens and segment_tokens[
@@ -9340,12 +9341,7 @@ def _enforce_eval_context_budget(
                         citation, source_text
                     )
                     referenced_loaded = True
-                match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path)
-                section_key = (
-                    (match.group("title"), match.group("part"), match.group("section"))
-                    if match is not None
-                    else None
-                )
+                section_key = _cfr_context_import_section_key(item.import_path)
                 rendered, error = render_context_module_interface_checked(
                     (workspace_root / item.workspace_path).read_text(encoding="utf-8"),
                     import_path=item.import_path,
@@ -9728,7 +9724,7 @@ def _select_same_section_subsection_context_files(
 
 def _citation_parts_for_eval_identifier(citation: str) -> CitationParts | None:
     """Return citation parts for either USC text or corpus-backed eval identifiers."""
-    target_rel = _target_rel_for_eval_identifier(citation)
+    target_rel = _target_rel_for_eval_identifier(place_in_the_law(citation))
     if target_rel is None:
         return None
     path_parts = list(target_rel.parts)
@@ -9996,7 +9992,7 @@ def _us_cfr_unit_section_key(citation: str) -> tuple[str, str, str] | None:
         citation_path = _corpus_resolver.normalize_corpus_identifier(citation)
     except (_corpus_resolver.CorpusResolutionError, ValueError):
         return None
-    parts = citation_path.split("/")
+    parts = place_in_the_law(citation_path).split("/")
     if len(parts) < 5 or parts[0] != "us" or parts[1] != "regulation":
         return None
     title, part, section = parts[2:5]
@@ -10421,7 +10417,9 @@ def _own_cfr_section_reference_group(
     if unit_key is None:
         return None
     unit_fragments = tuple(
-        _corpus_resolver.normalize_corpus_identifier(citation).split("/")[5:]
+        place_in_the_law(_corpus_resolver.normalize_corpus_identifier(citation)).split(
+            "/"
+        )[5:]
     )
     paths: list[tuple[str, ...]] = []
 
@@ -10649,6 +10647,7 @@ def _cited_cfr_context_added_tests(
 
 def _section_for_eval_identifier(citation: str) -> str | None:
     """Return the current legal section for USC or corpus-backed identifiers."""
+    citation = place_in_the_law(citation)
     if _looks_like_corpus_citation_path(citation):
         target_rel = _target_rel_for_eval_identifier(citation)
         if target_rel is None:
@@ -10864,7 +10863,7 @@ def _select_child_fragment_context_files(
     target_rel = _target_rel_for_eval_identifier(citation)
     if target_rel is None:
         return []
-    child_root = policy_root / target_rel.with_suffix("")
+    child_root = policy_root / file_at_its_place(target_rel).with_suffix("")
     validated_child_root = validate_rulespec_context_directory(
         child_root,
         policy_root,
@@ -19169,6 +19168,11 @@ Use only source-stated local predicates, existing non-cyclic imports, or an expl
 """.format(lines="\n".join(blocked))
 
 
+def _prefix_below(target_ref_prefix: str) -> str:
+    """How the address of each rule file below the target begins."""
+    return f"{place_in_the_law(target_ref_prefix.rstrip('/'))}/"
+
+
 def _format_partial_extent_child_schema_limit_guidance(
     source_text: str,
     context_files: list[EvalContextFile],
@@ -19185,7 +19189,7 @@ def _format_partial_extent_child_schema_limit_guidance(
         return ""
     if not _source_has_partial_extent_child_rewiring_limit(scoped_source_text):
         return ""
-    child_prefix = f"{target_ref_prefix.rstrip('/')}/"
+    child_prefix = _prefix_below(target_ref_prefix)
     child_terminal_refs: list[str] = []
     for item in context_files:
         if not item.import_path.startswith(child_prefix):
@@ -19219,7 +19223,7 @@ def _format_parent_child_terminal_output_guidance(
     """Return concrete child-output imports for aggregate parent encodings."""
     if not target_ref_prefix:
         return ""
-    child_prefix = f"{target_ref_prefix.rstrip('/')}/"
+    child_prefix = _prefix_below(target_ref_prefix)
     lines: list[str] = []
     local_inputs: set[str] = set()
     for item in context_files:
@@ -19571,7 +19575,7 @@ def _is_roman_parenthetical_fragment(fragment: str, *, depth: int) -> bool:
 
 def _legal_fragments_from_rulespec_ref(target_ref_prefix: str) -> list[str]:
     """Return legal child fragments after the title/section prefix."""
-    path = target_ref_prefix.split(":", 1)[-1]
+    path = place_in_the_law(target_ref_prefix).split(":", 1)[-1]
     parts = [part for part in path.split("/") if part]
     if "statutes" in parts:
         idx = parts.index("statutes")
@@ -19638,7 +19642,7 @@ def _format_child_exception_import_guidance(
     if not _source_text_opens_exception_list(source_text):
         return ""
 
-    child_prefix = f"{target_ref_prefix.rstrip('/')}/"
+    child_prefix = _prefix_below(target_ref_prefix)
     child_exception_refs: list[str] = []
     for item in context_files:
         if not item.import_path.startswith(child_prefix):
@@ -19880,6 +19884,12 @@ _CFR_CONTEXT_IMPORT_PATH_RE = re.compile(
 )
 
 
+def _cfr_context_import_section_key(import_path: str) -> tuple[str, str, str] | None:
+    """Return (title, part, section) of a CFR context module's import path."""
+    match = _CFR_CONTEXT_IMPORT_PATH_RE.match(place_in_the_law(import_path))
+    return match.group("title", "part", "section") if match is not None else None
+
+
 def _format_cited_regulation_context_guidance(
     citation: str,
     source_text: str,
@@ -19921,12 +19931,10 @@ def _format_cited_regulation_context_guidance(
             continue
         if item.import_path in reaching_target:
             continue
-        match = _CFR_CONTEXT_IMPORT_PATH_RE.match(item.import_path or "")
-        if match is None:
+        section_key = _cfr_context_import_section_key(item.import_path or "")
+        if section_key is None:
             continue
-        label = cited_labels.get(
-            (match.group("title"), match.group("part"), match.group("section"))
-        )
+        label = cited_labels.get(section_key)
         if label is None:
             continue
         exports = _context_file_exports(item.source_path)

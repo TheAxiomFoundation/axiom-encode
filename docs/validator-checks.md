@@ -2157,6 +2157,28 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
 
+## Addresses with an edition
+
+A paragraph of the U.S. Code or the CFR can be stored a second time under an address
+with an edition at its end, such as `us/regulation/7/273/7/b/1--edition-2026-04`. The
+checks read its title, section and paragraph as in `us/regulation/7/273/7/b/1`: for
+the items below it, for the labels in `source:` and in a deferral, and for
+references to the unit's own section. Module:
+[`src/axiom_encode/edition_address.py`](../src/axiom_encode/edition_address.py).
+
+- Only `--edition-YYYY-MM` is read so, only once and only at the end of the address
+  of a federal statute or regulation, or of its rule file.
+- Whatever compares, stores or counts addresses takes the whole address. An import, a
+  [reviewed entry](reviewed-readings.md) or a carried signature for one of the two
+  addresses never counts for the other.
+- The encoder and the reviewers also get the text around a unit: the words above it and
+  the paragraphs that can limit it. It has one row for a place in the law. At the
+  unit's own place that is the unit's row. At another place it is the row without an
+  edition; where that one isn't stored, a row with an edition stands under its whole
+  address.
+- The rule files below `…/b/1/` are also the files below `…/b/1--edition-2026-04`, for
+  the prompt and for the checks that compare a file with the files below it.
+
 ## Paragraphs after a finished sentence on the same line
 
 In U.S. units the outline can leave out a paragraph that begins inside a line, when

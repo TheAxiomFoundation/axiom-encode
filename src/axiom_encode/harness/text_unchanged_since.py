@@ -25,6 +25,8 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
+from axiom_encode.edition_address import place_in_the_law
+
 FIELD = "text_unchanged_since"
 #: The comparison methods that the corpus writes for eCFR rows.
 COMPARED_KINDS = ("ecfr-renderer-paragraph-blocks",)
@@ -64,7 +66,9 @@ def _iso_date(value: object) -> date | None:
 def _expected(citation_path: object, since: date) -> tuple[str, str, str] | None:
     """The version address, change list address and compared text of a row."""
 
-    row = _ECFR_ROW.fullmatch(citation_path) if isinstance(citation_path, str) else None
+    if not isinstance(citation_path, str):
+        return None
+    row = _ECFR_ROW.fullmatch(place_in_the_law(citation_path))
     if row is None:
         return None
     title, part = row["title"], row["part"]

@@ -114,6 +114,7 @@ from axiom_encode.corpus_resolver import (
     iter_active_local_corpus_rows,
     parent_citation_paths,
 )
+from axiom_encode.edition_address import place_in_the_law
 from axiom_encode.generalist_review_chunks import quoted_block
 
 from .limiting_text import GROUP_NAMES, SUBJECT, limiting_groups, subject_pages
@@ -1067,6 +1068,35 @@ def with_limiting_text(
     )
 
 
+def one_row_for_each_place(
+    unit: str, rows: Mapping[str, ActiveCorpusBodyRow]
+) -> tuple[str, dict[str, ActiveCorpusBodyRow]]:
+    """The unit's place in the law, and ``rows`` with one row for a place.
+
+    A paragraph can be stored a second time, with an edition at the end of its
+    address. At the unit's own place only the unit's row stands, under the address
+    of the place. At another place the row without an edition stands; where it is
+    not stored, the row with an edition stays under its whole address.
+    """
+
+    own = place_in_the_law(unit)
+    placed = {
+        path: row
+        for path, row in rows.items()
+        if (place := place_in_the_law(path)) == path
+        or (place != own and place not in rows)
+    }
+    if own == unit or unit not in rows:
+        return unit, placed
+    row = rows[unit]
+    at = rows.get(own, row).row
+    identity = replace(
+        row.row, provision_file=at.provision_file, line_number=at.line_number
+    )
+    placed[own] = replace(row, row=identity)
+    return own, placed
+
+
 def surrounding_context(
     citation_path: str | None, release: LocalCorpusRelease
 ) -> SurroundingContext:
@@ -1099,7 +1129,8 @@ def surrounding_context(
         )
         if (row.row.citation_path + "/").startswith(top + "/")
     }
-    return with_limiting_text(citation_path, rows, build(citation_path, rows))
+    unit, rows = one_row_for_each_place(citation_path, rows)
+    return with_limiting_text(unit, rows, build(unit, rows))
 
 
 LIMITING_LABEL = "other text that can limit this unit"
