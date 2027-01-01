@@ -6,20 +6,34 @@ The code is `src/axiom_encode/program_check/`, the workflow is `.github/workflow
 
 ## Program files
 
-These paths count: everything under `programs/` or `<jurisdiction>/programs/`, the records of later years under `.axiom/program-years/`, and the declared yearly series `.axiom/dated-rule-series.json`. A program file and its record are one unit. A changed unit passes in four cases:
+These paths count: everything under `programs/` or `<jurisdiction>/programs/`, the records of later years under `.axiom/program-years/`, and the declared yearly series `.axiom/dated-rule-series.json`. A program file and its record are one unit. A changed unit passes in five cases:
 
 | Case | What is compared |
 |---|---|
 | It is deleted | nothing is left of it, the record included |
-| It is put back | the program file and its record stood on main together before, at the same path, with these bytes |
+| It is put back | the program file and its record stood on main together before, at the same path, with these bytes. This isn't enough for a program of the composer |
 | It is a tariff chapter | main's `tools/generate_schedule_compositions.py` writes the same bytes |
+| It has a request of the composer | `programs assemble` writes the same bytes from the request and main's files |
 | It is a later year | main's `tools/extend_program_years.py --check` has nothing against it |
 
-Everything else is refused: a new or renamed program, another order of lines, a comment, another file mode. A program that the composer writes can't be written again here yet, so for now it is refused too.
+Everything else is refused: a new or renamed program without a request, another order of lines, a comment, another file mode.
+
+**Programs of the composer.** A request (a slot map) names the program, its days and its outputs, and `axiom-encode programs assemble` writes the program from it. The request comes first, in a pull request of its own:
+
+1. For `programs/us-xx/snap/fy-2026.yaml` the request waits at `.axiom/composer/waiting/us-xx/snap/fy-2026.request.yaml`. `programs assemble --check-all` never looks there.
+2. The pull request with the program moves the request to `.axiom/composer/us-xx/snap/fy-2026.slot-map.yaml` and adds the program. The check compares three things: the request is byte for byte the one that waited on main, it doesn't wait any more, and the program is what the script writes.
+
+**The rebuild alone decides.** The script gets main's files, and from the pull request only the request and the program to compare. What the top of the file says doesn't count, and neither does a version that stood on main before. If a page that the program reads has no signature, the program is refused.
+
+**Nothing else comes with the program.** Pages, facts, lists of people and yearly series have to be on main first, and so do pins, scripts, tests and workflows. Beside the program, the pull request may hold its request, other program files with their records and requests, and texts (`.md`). So it can take out the program that the new one replaces.
+
+A request may stay while its program is written again, for example after a page has changed. A program and its request go together.
+
+The script needs the composer and the engine. The workflow asks first whether the change has such a program (`--pins`). If it does, the workflow fetches both at the commits that main names in `.axiom/workflow-toolchain.toml` (`axiom_assembled_compose_ref` and `axiom_artifact_rules_engine_ref`), and builds the engine. If a change ahead in the merge queue moves one of them, the program is refused until that change is merged. Without the tools the program is refused.
 
 **Later years.** The check runs main's copy of the script, never the one of the pull request. The script decides about programs, records and the series, and what a record has to look like stands only there. It also asks whether every record still fits the rule files. A change that makes a record too old has to bring a new one. If a record doesn't fit on main already, that is a note on the run. It is refused only if the change touches the record, its program or a file that the message names. The script refuses a program that changes together with the script or its tests. It knows no deletion, no older version and no tariff chapter, so the check takes these out before it asks again.
 
-These are refused anywhere in the repository, because a path could lead around the check: a symlink, a submodule, and a program file in another folder. The content says what a program file is: a document with `program` and `outputs` at its top, whatever the file is called. The one exception is a request of the composer (a slot map), which names a program and its outputs too. The request for `programs/us-xx/snap/fy-2026.yaml` stands at `.axiom/composer/us-xx/snap/fy-2026.slot-map.yaml`, where `programs assemble --check-all` looks for it. It passes there if `programs assemble` can read it. That reader takes no other key, so a program file doesn't pass as one.
+These are refused anywhere in the repository, because a path could lead around the check: a symlink, a submodule, and a program file in another folder. The content says what a program file is: a document with `program` and `outputs` at its top, whatever the file is called. The one exception is a request of the composer, which names a program and its outputs too. It passes at the two places that its own `program_file` gives, the one where it waits and the one where it stands, if `programs assemble` can read it. That reader takes no other key, so a program file doesn't pass as one.
 
 **Marked tests.** A page can mark a rule as a requirement (`metadata.requirement`). The check parses the page to find its marks. If a program on main names a marked rule, the program after the change has to name it too, and the rule has to keep its mark. This also holds for a version that is put back and for a file that a script writes. A program that was deleted and comes back is compared with its last version on main. If a mark is wrong, delete the program, correct the page, and put the program back.
 
@@ -58,7 +72,7 @@ The new state is GitHub's merge of the pull request with main, or the merge grou
 
 A change that puts back one of main's last 20 states, file for file, passes if no marked test drops out. The shared validator allows such a change too.
 
-The check reads the pull request as Git objects. It runs scripts from main only, in an empty folder and without the run's environment. In a merge group too, main is what is merged already, not what waits ahead in the queue.
+The check reads the pull request as Git objects. It runs scripts from main only, in an empty folder and without the run's environment. The composer's programs are written by the check's own code, in a folder with main's files. In a merge group too, main is what is merged already, not what waits ahead in the queue.
 
 On a push or a daily run the commit is on main already. The job then says that it compared nothing.
 
@@ -70,6 +84,8 @@ The check isn't for them yet. In rulespec-us-ny and rulespec-us-co, both archive
 
 - **As an ordinary check it can be left out.** A workflow of the rules repository then calls it, and a pull request can change that workflow. An organization rule that requires this workflow at a fixed commit closes that.
 - **The scripts in `tools/` on main are trusted.** A pull request can't change a script and use it at once, but a later one uses what was merged.
+- **The assembler is that of the check's own commit.** `composer_ref` in `.axiom/workflow-toolchain.toml` isn't asked here. After a new commit in the organization rule, the assembler may write a program in another way. The next change of the program then has to bring that.
+- **A program can fall behind.** If a page changes, the program that reads it is compared again only when somebody writes it again. `programs assemble --check-all` names it before that.
 - **A tariff chapter's program file is compared with the chapter's rule file,** not with the tables behind it.
 - **Taking back a later year together with its yearly series needs a pull request of its own.** If another program is deleted or put back in the same one, the script no longer sees why the series goes, and refuses.
 - **A required workflow starts on new commits only.** After the rule is set, an open pull request needs a push before the check runs.

@@ -258,21 +258,6 @@ REQUEST = {
 ITS_PLACE = ".axiom/composer/us-zz/snap/fy-2026.slot-map.yaml"
 
 
-def test_a_request_of_the_composer_has_one_place(repo) -> None:
-    text = yaml.safe_dump(REQUEST)
-    assert repo.refused({ITS_PLACE: text}) == []
-    other = ("snap.yaml", ".axiom/composer/fy-2026.yaml", ITS_PLACE.replace("6", "7"))
-    for path in other:
-        repo.again()
-        said = one(repo.refused({path: text}))
-        assert (
-            said == f"{path}: a request of the composer; this one stands at {ITS_PLACE}"
-        )
-    repo.again()
-    beside = SNAP.replace(".yaml", ".slot-map.yaml")
-    assert beside in one(repo.refused({beside: text}))
-
-
 @pytest.mark.parametrize(
     ("document", "why"),
     [

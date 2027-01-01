@@ -4,8 +4,11 @@ A program file stands under ``programs/`` and may have a record of its later yea
 under ``.axiom/program-years/``. The two are one unit. A changed unit passes if
 
 * it is gone,
-* it stood on main like this before, file and record together, at the same path,
-* it is a tariff chapter and main's generator writes the same bytes, or
+* it stood on main like this before, file and record together, at the same path (that
+  isn't enough for a program of the composer),
+* it is a tariff chapter and main's generator writes the same bytes,
+* it has a request of the composer, and the script writes the same bytes from main's
+  files (``composed``), or
 * main's script for later years has nothing against it.
 
 Main's copy of that script (``tools/extend_program_years.py --check``) also judges the
@@ -13,10 +16,11 @@ declared yearly series, asks whether every record still fits the rule files, and
 refuses a program that changes together with the script or its tests. A record that
 doesn't fit on main already is a note, unless the change touches what it is about.
 
-Everything else is refused, also a new program: the composer's own files can't be
-written again here yet. No program file may stand in another folder, whatever its
+Everything else is refused, also a new program without a request. No program file may
+stand in another folder, whatever its
 name, and no symlink or submodule may come in anywhere, because a path could then
-lead around this.
+lead around this. A request has two places, both by the program that it names: where it
+waits, and where it stands beside its program.
 
 A test that a page marks as a requirement (``metadata.requirement``) may not drop out
 of a program that uses it, whichever of these ways the change takes (``lost_tests``).
@@ -25,16 +29,14 @@ of a program that uses it, whichever of these ways the change takes (``lost_test
 from __future__ import annotations
 
 import re
-import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import lru_cache
-from pathlib import Path
 from typing import Any, NamedTuple
 
 import yaml
 
 from axiom_encode import program_assemble
-from axiom_encode.program_check import scripts
+from axiom_encode.program_check import composed, scripts
 from axiom_encode.program_check.change import REGULAR, Change, CheckError, Commit
 
 RECORDS = ".axiom/program-years/"
@@ -79,17 +81,27 @@ def is_program_path(path: str) -> bool:
     return first == "programs" and bool(rest)
 
 
-def problems(change: Change) -> list[str]:
-    found = [*_links(change), *_programs_elsewhere(change)]
+def problems(change: Change, writer: composed.Writer | None = None) -> list[str]:
+    """``writer`` writes the composer's programs again. Without it they are refused."""
+    elsewhere = dict(_programs_elsewhere(change))
+    found = [*_links(change), *(f"{path}: {why}" for path, why in elsewhere.items())]
     allowed: list[str] = []
     asked: list[str] = []
-    for unit in sorted({unit for path in change.changed if (unit := _unit(path))}):
-        files = (unit, _record(unit)) if _record(unit) else (unit,)
+    requests: dict[str, str] = {}
+    changed = [path for path in change.changed if path not in elsewhere]
+    for unit in sorted({unit for path in changed if (unit := _unit(path))}):
+        files = tuple(filter(None, (unit, _record(unit))))
+        request = composed.request_of(change, unit)
         try:
-            if _gone_or_as_before(change, files):
-                allowed += files
-            elif reason := _refusal(change, unit):
+            if reason := _without_its_request(change, unit, request):
                 found.append(f"{unit}: {reason}")
+            elif _gone_or_as_before(change, files, request):
+                allowed += files
+            elif reason := _refusal(change, unit, request):
+                found.append(f"{unit}: {reason}")
+            elif request:
+                requests[unit] = request
+                allowed += files
             elif chapter := _chapter(change, unit):
                 if reason := _chapter_problem(change, unit, chapter):
                     found.append(f"{unit}: {reason}")
@@ -98,7 +110,35 @@ def problems(change: Change) -> list[str]:
                 asked.append(unit)
         except CheckError as error:
             found.append(f"{unit}: {error}")
+    known = _own(changed) | elsewhere.keys()
+    if requests and (others := composed.beside(change, known)):
+        found.append(
+            f"{', '.join(requests)}: {', '.join(others)} can't change together with a "
+            "program of the composer. What it rests on, and what judges it, comes in a "
+            "change of its own"
+        )
+    # Nothing is written again from a change that is refused anyway.
+    if requests and not found:
+        found += _written_again(change, requests, writer)
     return [*found, *_later_years(change, asked, allowed)]
+
+
+def _own(paths: Iterable[str]) -> set[str]:
+    """Those of the paths that are a program file, a record or a request."""
+    return {path for path in paths if _unit(path) or path.startswith(composed.WAITING)}
+
+
+def _written_again(
+    change: Change, requests: dict[str, str], writer: composed.Writer | None
+) -> list[str]:
+    if writer is None:
+        why = "the composer and the engine are needed to write it again"
+        return [f"{program}: {why}" for program in requests]
+    try:
+        found = writer.differences(change, requests)
+        return [f"{program}: {why}" for program, why in found]
+    except CheckError as error:
+        return [str(error)]
 
 
 # --- a program file and its record ------------------------------------------
@@ -106,6 +146,8 @@ def problems(change: Change) -> list[str]:
 
 def _unit(path: str) -> str | None:
     """The program that a path belongs to, or the path itself if it fits no program."""
+    if composed.is_request(path):
+        return program_assemble._program_of(path)
     if path.startswith(RECORDS) and path.endswith(".json"):
         return f"programs/{path.removeprefix(RECORDS).removesuffix('.json')}.yaml"
     return path if path.startswith(RECORDS) or is_program_path(path) else None
@@ -119,10 +161,23 @@ def _record(program: str) -> str | None:
     return None
 
 
-def _gone_or_as_before(change: Change, files: tuple[str, ...]) -> bool:
+def _without_its_request(
+    change: Change, program: str, request: str | None
+) -> str | None:
+    """Why a program of the composer can't stand alone. That it stood on main before
+    doesn't help: the pages may have changed since then."""
+    head = (change.after.read(program) or b"")[:4096].decode(errors="replace")
+    if request is None and f"GENERATED by `{program_assemble.GENERATOR_MARK}`" in head:
+        return "a program of the composer comes with its request"
+    return None
+
+
+def _gone_or_as_before(
+    change: Change, files: tuple[str, ...], request: str | None
+) -> bool:
     if files[0] not in change.after.entries:
-        return not any(path in change.after.entries for path in files)
-    return change.stood_on_main(*files)
+        return not any(path in change.after.entries for path in (*files, request))
+    return request is None and change.stood_on_main(*files)
 
 
 def _chapter(change: Change, program: str) -> str | None:
@@ -133,8 +188,10 @@ def _chapter(change: Change, program: str) -> str | None:
     return None
 
 
-def _refusal(change: Change, program: str) -> str | None:
+def _refusal(change: Change, program: str, request: str | None) -> str | None:
     """Why no script is asked: the file isn't one that a script could have written."""
+    if request and (why := composed.not_as_it_waited(change, program, request)):
+        return why
     record = _record(program)
     if record is None:
         return "only program files (.yaml) belong here, each under programs/"
@@ -143,6 +200,8 @@ def _refusal(change: Change, program: str) -> str | None:
         return f"the program is gone, so its record {record} has to go too"
     if any(entry and entry.mode != REGULAR for entry in entries):
         return "a program file and its record are ordinary files (mode 100644)"
+    if request and entries[1]:
+        return f"it has a request, so the script for later years has no {record}"
     return None
 
 
@@ -203,26 +262,8 @@ def _links(change: Change) -> Iterator[str]:
             yield f"{path}: {kind}; this repository holds ordinary files only"
 
 
-def _place_of_request(content: bytes) -> str:
-    """Where a request of the composer with this content stands.
-
-    A request (slot map) names the program and its outputs too. The composer's own
-    reader decides, and it takes no key that it doesn't know, so no program passes
-    as one. The place is the one where ``programs assemble --check-all`` looks.
-    ``CheckError`` has the reader's reason if it is no request.
-    """
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder, "request.yaml")
-        file.write_bytes(content)
-        try:
-            named = program_assemble.load_slot_map(file).program_file
-            return program_assemble.slot_map_of(named)
-        except (yaml.YAMLError, *UNREADABLE) as error:
-            raise CheckError(str(error)) from error
-
-
-def _programs_elsewhere(change: Change) -> Iterator[str]:
-    """The content says what a program is, not the name of the file."""
+def _programs_elsewhere(change: Change) -> Iterator[tuple[str, str]]:
+    """(path, why). The content says what a program is, not the name of the file."""
     new = change.after.entries
     paths = [p for p in change.changed if p in new and not is_program_path(p)]
     change.after.fetch(paths)
@@ -234,15 +275,19 @@ def _programs_elsewhere(change: Change) -> Iterator[str]:
             continue
         only = "they stand under programs/ only"
         try:
-            place = _place_of_request(change.after.read(path) or b"")
+            places = composed.places(change.after.read(path) or b"")
         except CheckError as error:
-            if path.startswith(f"{program_assemble.SLOT_MAPS_ROOT}/"):
-                yield f"{path}: no request of the composer: {error}. Program files: {only}"
+            if path.startswith(composed.REQUESTS):
+                yield (
+                    path,
+                    f"no request of the composer: {error}. Program files: {only}",
+                )
             else:
-                yield f"{path}: a program file; {only}"
+                yield path, f"a program file; {only}"
             continue
-        if place != path:
-            yield f"{path}: a request of the composer; this one stands at {place}"
+        if path not in places:
+            stands = f"this one stands at {places[0]}, or waits at {places[1]}"
+            yield path, f"a request of the composer; {stands}"
 
 
 # --- marked tests -----------------------------------------------------------

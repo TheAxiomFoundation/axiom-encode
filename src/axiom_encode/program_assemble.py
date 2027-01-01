@@ -2698,6 +2698,7 @@ def check_generated(
     assembly: Assembly,
     root: Path,
     evidence: SigningEvidence,
+    pinned: bool = True,
 ) -> list[str]:
     """Every reason the committed program file is not this tool's output.
 
@@ -2713,7 +2714,7 @@ def check_generated(
     if location is not None:
         return [location]
     committed_path = root / slot_map.program_file
-    failures = input_failures(modules, assembly, root, evidence)
+    failures = input_failures(modules, assembly, root, evidence, pinned)
     try:
         committed = committed_path.read_bytes()
     except OSError as exc:
@@ -2762,11 +2763,12 @@ def input_failures(
     assembly: Assembly,
     root: Path,
     evidence: SigningEvidence,
+    pinned: bool = True,
 ) -> list[str]:
     """What is wrong whatever the committed file says: refusals, pins, signatures."""
 
     failures = [*_refused(assembly), *evidence.failures]
-    pin = tool_pin_issue(root)
+    pin = tool_pin_issue(root) if pinned else None
     if pin is not None:
         failures.append(pin)
     for target in input_modules(assembly, modules):
@@ -3197,9 +3199,12 @@ def check_one(
     verifier: Any,
     means: Means,
     base: Sequence[tuple[str, Any]] = (),
+    pinned: bool = True,
 ) -> tuple[list[str], dict[str, Any]]:
     """``--check`` for one slot map: (failures, report). Never raises.
 
+    With ``pinned=False`` the checkout isn't asked which commit of this code it pins.
+    The check of a pull request fixes its own commit (``program_check``).
     When the inputs do not load, that is the report's one refusal.
     """
 
@@ -3224,8 +3229,11 @@ def check_one(
         }
         evidence = signing_evidence(root, wanted, verifier, base)
         if not _not_built(assembly):
-            return check_generated(slot_map, modules, assembly, root, evidence), report
-        failures = input_failures(modules, assembly, root, evidence)
+            return (
+                check_generated(slot_map, modules, assembly, root, evidence, pinned),
+                report,
+            )
+        failures = input_failures(modules, assembly, root, evidence, pinned)
         if (location := _program_file_issue(root, slot_map)) is not None:
             failures.append(location)
         return failures, report
