@@ -155,6 +155,28 @@ def test_a_third_year_beside_two_declared_ones_is_refused(program: Program) -> N
     assert any("every module of that year" in reason for reason in reasons[1:])
 
 
+def test_no_page_is_recommended_whose_years_cannot_be_joined(program: Program) -> None:
+    _both(program)
+    program.file("table-three", _since(_usd("part", "14"), *THIRD))
+    place = f"{MANUAL}/root#allowance"
+    said = {"type": "delegates", "target": place}
+    gives = {"name": "gives", "kind": "source_relation", "source_relation": said}
+    program.file("root", gives, _usd("allowance", "0"), _usd("out", "allowance"))
+    said = {"type": "sets", "target": place, "value": f"{MANUAL}/page#amount"}
+    said["basis"] = {"delegation": f"{MANUAL}/root#gives"}
+    sets = {"name": "sets", "kind": "source_relation", "source_relation": said}
+    imports = ("root", "table-one", "table-three")
+    program.file("page", sets, _usd("amount", "part"), imports=imports[:2])
+    load = f"a page of the pool sets it: load {MANUAL}/page"
+    assert program.reasons() == [f"set {place}: {load}"]
+    program.file("page", sets, _usd("amount", "part"), imports=imports)
+    [reason] = program.reasons()
+    assert reason.startswith(
+        f"set {place}: {MANUAL}/page sets it, and .axiom/dated-rule-series.json would "
+        "be refused: the declared years are not one rule: part is defined in series"
+    )
+
+
 @pytest.mark.parametrize("own", [None, b"another join\n"])
 def test_the_build_has_to_join_by_the_same_code(program: Program, own) -> None:
     _both(program)

@@ -145,6 +145,13 @@ def load_law_file(
     return data, tuple(dict.fromkeys(shown))
 
 
+def address(said: Any) -> str:
+    """A rule's address as the encoder reads it, which takes the file with ``.yaml`` too."""
+
+    file, sign, name = str(said or "").strip().partition("#")
+    return f"{file.removesuffix('.yaml')}{sign}{name}"
+
+
 def _quotes(value: Any) -> str:
     """The advice for a field of text, where quotes are all that it needs."""
 
@@ -213,8 +220,17 @@ def _of_a_rule(rule: Mapping[Any, Any], own: Collection[str]) -> Iterator[str]:
         yield f"a source_relation of the type {said}"
     elif kind == "source_relation":
         keys |= SOURCES[said]
-        if said == "restates" and "value" in body and str(body["value"]) not in own:
-            yield "a source_relation.value that names no parameter of this file"
+        if said == "restates" and "value" in body and address(body["value"]) not in own:
+            yield (
+                "a source_relation.value that names no parameter of this file; write "
+                "the address of one, or leave the key out"
+            )
+        for key in ("target", "value") if said == "sets" else ():
+            if str(body.get(key)).strip() != address(body.get(key)):
+                yield (
+                    f"a source_relation.{key} with the .yaml of its file, under which "
+                    "the engine finds no rule"
+                )
     yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     pair = body.get("arguments", [])
     if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):
