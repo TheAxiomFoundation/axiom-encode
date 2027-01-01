@@ -365,7 +365,10 @@ def test_the_words_that_lead_to_a_named_paragraph_count(tmp_path, lead, carries,
         "Except in paragraph (i)(4), income {}:",
         "Under clause (1) of this section, income {}:",
         "Except in paragraph (1), income {}:",
+        "Except in paragraphs (1), income {}:",
         "Except in paragraphs (1) and (2), income {}:",
+        "Except in (1) through (4), income {}:",
+        "Except in (b)(1), income {}:",
         "Except in section (a), income {}:",
         "Except in sections (a), income {}:",
         "Except in clause (i), income {}:",
@@ -878,6 +881,23 @@ def test_a_new_row_below_a_row_that_stays_rests_on_its_file(tmp_path, file):
                 change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
             )
             assert _carries(verdict) is expected, verdict
+
+
+def test_a_new_row_rests_on_the_nearest_row_above_it_that_stays(tmp_path):
+    """(b) stays and is from another file than the section and the new (b)(1)."""
+
+    _write(tmp_path, MORE, {f"{INCOME}/b": {"body": "(b) Pay.", "source_path": "x"}})
+    old = {INCOME: {"body": OLD, "source_path": "y"}}
+    new = {f"{INCOME}/b/1": {"body": "(1) Tips.", "source_path": "y"}}
+    for rows in ((old, {**old, **new}), ({**old, **new}, old)):
+        verdict = _verdict(
+            tmp_path,
+            "See section 62.",
+            *rows,
+            both=(MORE,),
+            change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
+        )
+        assert not _carries(verdict)
 
 
 def test_only_a_publisher_file_is_a_source(tmp_path):
