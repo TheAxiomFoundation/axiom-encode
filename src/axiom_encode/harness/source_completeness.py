@@ -42779,7 +42779,7 @@ def _nz_division_after_sentence(text: str) -> _PrintedFormula | None:
 
 
 def _nz_product_operand(node: ast.expr) -> ast.expr:
-    """Look through rounding or a bound on one identifiable product."""
+    """Look through rounding or a bound on one identifiable calculation."""
 
     while isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
         if (operand := _unwrap_formula_result_wrapper(node)) is not node:
@@ -42787,7 +42787,8 @@ def _nz_product_operand(node: ast.expr) -> ast.expr:
         elif node.func.id == "round" and node.args:
             node = node.args[0]
         elif node.func.id in {"max", "min"}:
-            products = [
+            # A product comes before a sum or difference.
+            calculations = [
                 arg
                 for arg in node.args
                 if isinstance(arg, ast.Call)
@@ -42795,61 +42796,97 @@ def _nz_product_operand(node: ast.expr) -> ast.expr:
                     isinstance(arg, ast.BinOp)
                     and isinstance(arg.op, (ast.Mult, ast.Div))
                 )
-            ]
-            if len(products) != 1:
+            ] or [arg for arg in node.args if isinstance(arg, ast.BinOp)]
+            if len(calculations) != 1:
                 break
-            node = products[0]
+            node = calculations[0]
         else:
             break
     return node
 
 
-def _nz_product_terms(node: ast.expr) -> Iterator[ast.expr]:
-    """Split an outer sum, keeping a calculated factor such as (days - other_days)."""
-
-    node = _nz_product_operand(node)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
-        yield from _nz_product_terms(node.left)
-        yield from _nz_product_terms(node.right)
-    else:
-        yield node
-
-
 _NZFactors = Counter[Decimal | str | None]
+# The factors above and below the line of one product.
+_NZProduct = tuple[_NZFactors, _NZFactors]
+# A longer calculation is compared as far as its first products.
+_NZ_PRODUCT_LIMIT = 64
 
 
-def _nz_product_factors(
-    expression: ast.expr, environment: dict[str, Any]
-) -> tuple[_NZFactors, _NZFactors]:
-    """Count each occurrence of a numerator or denominator factor."""
+@dataclass(frozen=True)
+class _NZProducts:
+    """Read a calculation as the products that its terms state."""
 
-    above, below = _NZFactors(), _NZFactors()
+    environment: dict[str, Any]
+    printed_divisors: Collection[Decimal | str | None] = ()
+    multiply_out: bool = False
 
-    def visit(node: ast.expr, inverted: bool) -> None:
-        node = _nz_product_operand(node)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
-            visit(node.left, inverted)
-            visit(node.right, inverted ^ isinstance(node.op, ast.Div))
-            return
-        factor: Decimal | str | None = None
-        if isinstance(node, (ast.Name, ast.Constant)):
-            factor = _rulespec_runtime_decimal(
-                node.value
-                if isinstance(node, ast.Constant)
-                else environment.get(node.id)
+    def terms(
+        self, node: ast.expr, *, factor: bool = False, operand: bool = False
+    ) -> list[list[_NZProduct]]:
+        """Each term of an outer sum, with every product that it can be read as.
+
+        The first product looks through each rounding, bound and bracket. In a
+        further one a factor with a divisor of its own, such as
+        ``floor(days / 7)``, is one operand. A term that is no name, number,
+        product or quotient gives no product. A calculated factor such as
+        ``(days - other_days)`` stays together, unless sums are multiplied out.
+        """
+
+        opened = _nz_product_operand(node)
+        terms: list[list[_NZProduct]]
+        if isinstance(opened, ast.BinOp) and isinstance(opened.op, (ast.Mult, ast.Div)):
+            terms = self._product(opened)
+        elif (
+            isinstance(opened, ast.BinOp)
+            and isinstance(opened.op, (ast.Add, ast.Sub))
+            and (self.multiply_out or not factor)
+        ):
+            terms = [
+                term
+                for side in (opened.left, opened.right)
+                for term in self.terms(side, factor=factor)
+            ][:_NZ_PRODUCT_LIMIT]
+        elif isinstance(opened, (ast.Name, ast.Constant)):
+            value = _rulespec_runtime_decimal(
+                opened.value
+                if isinstance(opened, ast.Constant)
+                else self.environment.get(opened.id)
             )
-            if factor is None and isinstance(node, ast.Name):
-                factor = node.id.casefold()
-        if factor != 1:
-            (below if inverted else above)[factor] += 1
+            if value is None and isinstance(opened, ast.Name):
+                value = opened.id.casefold()
+            terms = [[(_NZFactors(() if value == 1 else [value]), _NZFactors())]]
+        else:
+            terms = [[(_NZFactors([None]), _NZFactors())] if factor else []]
+        if factor and (operand or opened is not node) and len(terms) == 1:
+            below = terms[0][0][1]
+            if below and below.keys().isdisjoint(self.printed_divisors):
+                terms[0].append((_NZFactors([None]), _NZFactors()))
+        return terms
 
-    visit(expression, False)
-    return above, below
+    def _product(self, node: ast.BinOp) -> list[list[_NZProduct]]:
+        divides = isinstance(node.op, ast.Div)
+        left = self.terms(node.left, factor=True)
+        # Only brackets make a quotient the right side of a product.
+        right = self.terms(node.right, factor=True, operand=not divides)
+        if divides:
+            # A sum below the line is one factor.
+            right = (
+                [[(below, above) for above, below in right[0]]]
+                if len(right) == 1
+                else [[(_NZFactors(), _NZFactors([None]))]]
+            )
+        return [
+            [
+                (above + more_above, below + more_below)
+                for above, below in first
+                for more_above, more_below in second
+            ][:_NZ_PRODUCT_LIMIT]
+            for first in left
+            for second in right
+        ][:_NZ_PRODUCT_LIMIT]
 
 
-def _nz_cancel_factors(
-    above: _NZFactors, below: _NZFactors
-) -> tuple[_NZFactors, _NZFactors]:
+def _nz_cancel_factors(above: _NZFactors, below: _NZFactors) -> _NZProduct:
     """Remove equal factors in pairs, leaving any excess on its own side."""
 
     common = above & below
@@ -42865,12 +42902,13 @@ def _nz_matches_printed_divisors(
     """Require a matching product and reject any identifiable reversal."""
 
     expression = ast.parse(printed.expression, mode="eval").body
-    above, below = _nz_product_factors(expression, dict(printed.values))
-    # A division buried in a calculated operand gives no outer divisor.
-    # A known divisor that cancels still leaves the other factors to check.
-    if not below:
+    products, *more_terms = _NZProducts(dict(printed.values)).terms(expression)
+    # A printed sum has no outer divisor, nor has a division buried in a
+    # calculated operand.
+    if more_terms or not products or not products[0][1]:
         return True
-    above, below = _nz_cancel_factors(above, below)
+    # A known divisor that cancels still leaves the other factors to check.
+    above, below = _nz_cancel_factors(*products[0])
     try:
         rule = ast.parse(formula.strip(), mode="eval").body
     except SyntaxError:
@@ -42881,33 +42919,37 @@ def _nz_matches_printed_divisors(
     required = Counter(
         {key: count for key, count in below.items() if isinstance(key, Decimal)}
     )
-    terms = list(_nz_product_terms(rule))
-    compared = matched = False
-    for term in terms:
-        # An unrecognised call, conditional or other opaque result tells
-        # us nothing about the sides of the division.
-        if not isinstance(term, (ast.Name, ast.Constant)) and not (
-            isinstance(term, ast.BinOp) and isinstance(term.op, (ast.Mult, ast.Div))
-        ):
-            continue
-        top, bottom = _nz_cancel_factors(*_nz_product_factors(term, environment))
-        if not divisors.isdisjoint(top) or not numerators.isdisjoint(bottom):
-            return False
-        # A separate adjustment can have its own divisor. Only a term with
-        # a printed factor can witness the division in a sum or difference.
-        if (
-            len(terms) > 1
-            and numerators.isdisjoint(top)
-            and divisors.isdisjoint(bottom)
-        ):
-            continue
-        compared = True
-        if 100 not in below:
-            bottom.pop(Decimal(100), None)
-        # Names may differ, but literals and bound numbers must recur.
-        if bottom.total() == below.total() and required <= bottom:
-            matched = True
-    return matched or not compared
+    # A share of the whole amount, such as (total - other) / total, can leave
+    # the printed product in a sum. So the sums are multiplied out where the
+    # formula as it is written has no matching product.
+    for multiply_out in (False, True):
+        terms = _NZProducts(environment, divisors, multiply_out).terms(rule)
+        compared = matched = False
+        for readings in terms:
+            products = [_nz_cancel_factors(*reading) for reading in readings]
+            if not products:
+                continue
+            top, bottom = products[0]
+            if not divisors.isdisjoint(top) or not numerators.isdisjoint(bottom):
+                return False
+            # A separate adjustment can have its own divisor. Only a term with
+            # a printed factor can witness the division in a sum or difference.
+            if (
+                len(terms) > 1
+                and numerators.isdisjoint(top)
+                and divisors.isdisjoint(bottom)
+            ):
+                continue
+            compared = True
+            for _top, bottom in products:
+                if 100 not in below:
+                    bottom.pop(Decimal(100), None)
+                # Names may differ, but literals and bound numbers must recur.
+                if bottom.total() == below.total() and required <= bottom:
+                    matched = True
+        if matched or not (compared or multiply_out):
+            return True
+    return False
 
 
 def _linked_printed_names(

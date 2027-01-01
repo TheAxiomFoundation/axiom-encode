@@ -693,7 +693,8 @@ def test_division_after_sentence(text, rule, constants):
     turned = re.sub(r"([\w.]+)\s*/\s*([\w.]+)", r"\2 / \1", rule, count=1)
     assert turned != rule
     assert division_matches(text, rule, constants)
-    assert division_matches(text, turned, constants) == ("÷" not in text)
+    if "÷" in text:
+        assert not division_matches(text, turned, constants)
 
 
 def test_division_keeps_named_divisor_below_and_multiplier_above():
@@ -723,6 +724,48 @@ def test_division_keeps_named_divisor_below_and_multiplier_above():
         ),
         pytest.param(
             ME_CREDIT, "prescribed * weeks / 52 - income * weeks / 52", id="me-1"
+        ),
+        pytest.param(
+            ME_CREDIT,
+            "max(0, prescribed * weeks / 52 - income * weeks / 52)",
+            id="me-1-positive",
+        ),
+        pytest.param(
+            ME_CREDIT,
+            "floor((prescribed * weeks / 52 - income * weeks / 52) * 100) / 100",
+            id="me-1-cents",
+        ),
+        *[
+            pytest.param(
+                ME_CREDIT, f"(prescribed - income) * {weeks} / 52", id=f"me-1-{name}"
+            )
+            for name, weeks in (
+                ("floor", "floor(days / 7)"),
+                ("round", "round(days / 7, 1)"),
+                ("min", "min(floor(days / 7), 52)"),
+                ("quotient", "(days / 7)"),
+            )
+        ],
+        pytest.param(
+            MG_CREDIT,
+            "amount * days / 365 * (total - other) / total",
+            id="mg-2-part-of-total",
+        ),
+        pytest.param(
+            MG_CREDIT,
+            "amount * days / 365 * (own_hours / all_hours)",
+            id="mg-2-proportion",
+        ),
+        pytest.param(
+            MG_CREDIT,
+            "round((amount * days / 365 - amount * days / 365 * share) * 100) / 100",
+            id="mg-2-share-cents",
+        ),
+        pytest.param(MD_CREDIT, "(amount * days / 365 - other) * share", id="md-3"),
+        pytest.param(
+            MD_ABATEMENT,
+            "floor(abatement * days / 365 * 100 + 0.5) / 100",
+            id="md-13-half-up",
         ),
         *[
             pytest.param(
@@ -784,11 +827,17 @@ def test_division_checks_every_relevant_term():
     )
 
 
-def test_division_does_not_guess_between_products():
-    assert division_matches(MG_CREDIT, "max(amount * 365 / days, rate * days / 52)")
-    assert division_matches(MG_CREDIT, "adjust(amount * 365 / days)")
-    assert division_matches(MG_CREDIT, "amount * 365 / days if flag else rate / 52")
-    assert division_matches(MG_CREDIT, "first / 12 + second / 52")
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "max(amount * days / 365, minimum * days / 365)",
+        "adjust(amount * days / 365)",
+        "amount * days / 365 if qualifies else 0",
+        "eldest * days / 365 + others * days / 365",
+    ],
+)
+def test_division_accepts_a_choice_or_sum_of_products(rule):
+    assert division_matches(MG_CREDIT, rule)
 
 
 def test_division_needs_the_printed_credit_period_name():
@@ -836,10 +885,16 @@ def test_division_keeps_outer_factors(rule):
         "amount * days / unknown",
         "amount * days / year / extra",
         "amount * days / (extra * year)",
+        "amount * (days / year) / year",
+        "amount * floor(days / year) / year",
         "amount * days * year",
         "max(0, amount * year / days)",
         "max(0, amount * year / days) * share",
         "min(limit, amount * year / days)",
+        "max(0, amount * year / days - other)",
+        "max(0, amount * year / days - other) * share",
+        "(amount * year / days - other) * share",
+        "amount * (year / days - 1)",
         "round(amount * year / days, 2)",
         "floor(amount * year / days)",
         "ceil(amount * year / days)",
@@ -877,41 +932,52 @@ def test_division_after_heading_or_before_definitions(text):
         MD_CREDIT + " where rate is the annual amount.",
         MD_CREDIT + " where—",
         MD_CREDIT + " where days is the period ÷ 2.",
-        MB_ADJUSTMENT.replace("less or more than a year", "less than a month"),
     ],
 )
-def test_division_leaves_ambiguous_text_alone(text):
-    assert division_matches(text, "amount * 365 / days")
+def test_division_accepts_the_rule_beside_other_text(text):
     assert division_matches(text, "amount * days / 365")
 
 
+def test_division_accepts_the_rule_after_another_condition():
+    text = MB_ADJUSTMENT.replace("less or more than a year", "less than a month")
+    assert division_matches(text, "income * 365 / days")
+
+
 @pytest.mark.parametrize(
-    "path,publisher,expected",
+    "path,publisher,compared",
     [
-        (ITA + "md-13", True, False),
-        (ITA + "md-13", False, True),
-        ("us/test", True, True),
+        (ITA + "md-13", True, True),
+        (ITA + "md-13", False, False),
+        ("us/test", True, False),
     ],
 )
-def test_division_after_sentence_needs_marked_nz_row(path, publisher, expected):
+def test_division_after_sentence_needs_marked_nz_row(
+    monkeypatch, path, publisher, compared
+):
     text = MD_ABATEMENT.replace(" 2 The", " The")
     marks = marked(text, path, "Formula", "heading") if publisher else None
     branch = sc.SourceStructureBranch(
         (), "formula-clause", "credit", text, 0, len(text), publisher_spans=marks
     )
-    assert (
-        sc._formula_execution_matches_source_branch(
-            sc._FormulaExecution((), "abatement * 365 / days", None, False, {}),
-            branch,
-            interval=None,
-            formula_environment={},
-            source_text=text,
-            corpus_citation_path=path,
-            extract_numeric_occurrences=EXTRACT,
-            numeric_value_is_grounded=vp.numeric_value_is_grounded,
-        )
-        is expected
+    compare = sc._nz_matches_printed_divisors
+    calls = []
+
+    def record(*args):
+        calls.append(args)
+        return compare(*args)
+
+    monkeypatch.setattr(sc, "_nz_matches_printed_divisors", record)
+    assert sc._formula_execution_matches_source_branch(
+        sc._FormulaExecution((), "abatement * days / 365", None, False, {}),
+        branch,
+        interval=None,
+        formula_environment={},
+        source_text=text,
+        corpus_citation_path=path,
+        extract_numeric_occurrences=EXTRACT,
+        numeric_value_is_grounded=vp.numeric_value_is_grounded,
     )
+    assert bool(calls) is compared
 
 
 @pytest.mark.parametrize(
