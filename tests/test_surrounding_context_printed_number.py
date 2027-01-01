@@ -11,6 +11,7 @@ row of another document.
 import pytest
 
 from axiom_encode.corpus_resolver import parent_citation_paths
+from axiom_encode.harness import limiting_text as lt
 from axiom_encode.harness import surrounding_context as sc
 from axiom_encode.harness.evals import resolve_corpus_source_unit
 from axiom_encode.harness.proof_validator import validate_rulespec_proofs
@@ -75,7 +76,7 @@ def test_the_rows_above_in_a_flat_list_are_given_outermost_first(tmp_path):
     assert context.ancestors[-1].pieces == (PARENT_TEXT,)
     assert context.ancestors[-1].heading == "006.02(G) CONTINUATION."
     assert context.unproven == ()
-    assert "sibling" not in context.text
+    assert not any("sibling" in str(item.pieces) for item in context.ancestors)
     assert UNIT_TEXT not in context.text
     # The resolver does not use these rows: it would cut the unit out of them.
     assert PARENT not in parent_citation_paths(UNIT)
@@ -336,3 +337,94 @@ rules:
 
     assert issues(PARENT) == []
     assert "Proof source evidence not found" in str(issues(UNIT))
+
+
+# -- rows beside the unit that can limit it -----------------------------------
+
+BELOW_TEXT = "New proof is required when the household reports a change."
+
+
+def _limiting(context) -> list[str]:
+    return [item.citation_path for item in context.limiting]
+
+
+def _more_rows() -> list[dict]:
+    return [
+        *_rows(),
+        _row(f"{UNIT}.1", "006.02(G)(iii)(1)", BELOW_TEXT),
+        _row(f"{PARENT}.iv", "006.02(G)(iv)", "A later sibling."),
+        _row(f"{PARENT}.iv.1", "006.02(G)(iv)(1)", "Below the later sibling."),
+        _row(f"{CHAPTER}/006.02.h", "006.02(H)", "A sibling of the parent, later."),
+        _row(f"{CHAPTER}/007", "007", "Another section."),
+        _row(
+            "us-xx/regulation/title-1/chapter-2/006.02.g.v",
+            "006.02(G)(v)",
+            "The same number in another chapter.",
+        ),
+    ]
+
+
+def test_a_flat_row_gets_the_rows_below_it_and_its_siblings(tmp_path):
+    """Known bad: 18 units of a flat list missed a limit that no input showed."""
+
+    context = _context(tmp_path, _more_rows())
+    assert _limiting(context) == [
+        f"{UNIT}.1",
+        f"{PARENT}.ii",
+        f"{PARENT}.iv",
+        f"{PARENT}.iv.1",
+    ]
+    for guidance in (sc.encoder_guidance(context), sc.reviewer_guidance(context)):
+        assert BELOW_TEXT in guidance
+    # The rows above stay as they were, and the unit is not repeated.
+    assert _given(context) == [f"{CHAPTER}/006", f"{CHAPTER}/006.02", PARENT]
+    assert UNIT_TEXT not in context.text
+    assert context.left_out == ()
+
+
+def test_a_flat_row_without_a_row_above_gets_only_the_rows_below_it(tmp_path):
+    context = _context(tmp_path, _more_rows(), f"{CHAPTER}/006.02.g.iv")
+    assert f"{PARENT}.iv.1" in _limiting(context)
+    top = _context(tmp_path / "top", _more_rows(), f"{CHAPTER}/006")
+    # 007 is another section: no row states that the two belong together.
+    assert f"{CHAPTER}/007" not in _limiting(top)
+    assert f"{CHAPTER}/006.02" in _limiting(top)
+
+
+def test_a_row_of_another_source_document_is_no_sibling(tmp_path):
+    rows = _more_rows()
+    for row in rows:
+        if row["citation_path"] == f"{PARENT}.iv":
+            row["source_path"] = "sources/another-document.pdf"
+    context = _context(tmp_path, rows)
+    assert _limiting(context) == [f"{UNIT}.1", f"{PARENT}.ii", f"{PARENT}.iv.1"]
+
+
+def test_flat_siblings_that_are_too_long_are_named_and_the_rows_below_stay(tmp_path):
+    rows = _more_rows()
+    for row in rows:
+        if row["citation_path"] == f"{PARENT}.iv":
+            row["body"] = "a" * sc.CONTEXT_TEXT_LIMIT
+    context = _context(tmp_path, rows)
+    assert _limiting(context) == [f"{UNIT}.1"]
+    [left] = context.left_out
+    assert left.group == lt.BESIDE
+    assert left.citation_paths == (
+        f"{PARENT}.ii",
+        f"{PARENT}.iv",
+        f"{PARENT}.iv.1",
+    )
+
+
+def test_a_code_with_a_decimal_number_has_no_flat_siblings(tmp_path):
+    """The same look, no containment: 340:50-5-7.1 stands beside 340:50-5-7."""
+
+    scope = ("us-ok", "regulation", "v")
+    base = "us-ok/regulation/oac/340/50"
+    rows = [
+        _row(f"{base}/340-50-5-7", "340:50-5-7", "The section."),
+        _row(f"{base}/340-50-5-7.1", "340:50-5-7.1", "The inserted section."),
+        _row(f"{base}/340-50-5-7.2", "340:50-5-7.2", "Another section."),
+    ]
+    context = _context(tmp_path, rows, rows[1]["citation_path"], scope)
+    assert context == sc.SurroundingContext()
