@@ -243,9 +243,7 @@ def test_family_scheme_names_a_scheme_for_a_person(
 
 
 AREA_BODY = stored_text("ssa-schedule-3-clause-8")
-AREA = AREA_BODY[
-    AREA_BODY.index("b\nin any other case") : AREA_BODY.index("\nwhere—")
-]
+AREA = AREA_BODY[AREA_BODY.index("b\nin any other case") : AREA_BODY.index("\nwhere—")]
 RIGHT = "a * (1 - ((b + c + d) / e))"
 WRONG = "a * (1 - (b + c + d)) / e"
 AREA_PATH = "nz/statute/act/public/2018/0032/schedule/3/part/2/clause/8"
