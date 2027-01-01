@@ -101,7 +101,7 @@ release objects' signatures, and from them:
    26", "7 CFR 273.2(i)", "sections 1071 through 1078", "paragraph (b) of this
    section"). Each such section that has a row in a file that only one of the
    two releases has is read in both, always as a whole: its words, and the
-   repealed status of each of its rows, must be the same. White space and
+   repealed or reserved status of each of its rows, must be the same. White space and
    headings of the named section do not count. The words are the same law when
    the section's rows rest on publisher's files with the same signed bytes in
    both releases, and a row that only one release has on the file of the
@@ -741,8 +741,9 @@ _LAW_SECTIONS = re.compile(
 # "of title 4 of the Example Act" and "of title 4, Example Act" are no title of the
 # Code; "of title 42, United States Code" is.
 _NO_CODE = r"\s+of\b|,?\s+(?-i:(?!United\b|U\.)[A-Z])"
-# "Section 1 of the CAA 66 (P.L. 89-732)" is a section of that law.
-_ACT = r"(?:the\s+(?:(?!\b(?:title|Code)\b)[^.;()]){1,80}\()?"
+# "Section 1 of the CAA 66 (P.L. 89-732)" is a section of that law, but one of "the
+# regulations (P.L. 88-525)" is not.
+_ACT = r"(?:the\s+(?:(?!\b(?:title|Code|IRC|regulations?|rules?)\b)[^.;,()]){1,80}\()?"
 _TITLE_BEHIND = (
     r"(?:(?:\s?\(\w{1,5}\))*\s+of\s+"
     rf"(?:title\s+(\d+)\b(?!{_NO_CODE})|({_ACT}{_LAW})))?"
@@ -824,8 +825,9 @@ def _sections_named(text: str) -> tuple[_Names, _Ranges]:
     "section 62 and following", a part, a chapter or a subchapter ("7 CFR part 273",
     "chapter 5 of title 37", "this chapter"), a number with a part before the dash
     ("41 CFR 60-1.3", "26 CFR 1.401(k)-1"), an appendix ("5 U.S.C. App. 8"), a number
-    without its part ("20 CFR 416.1110-.1112", "273.9 and .10"), a section without a
-    number of its own ("subsection (b)", "such section", "the following section"), and
+    without its part ("20 CFR 416.1110-.1112", "273.9 and .10"), the second title of
+    "title 26 or title 42", a number behind other words than these ("Internal Revenue
+    Code 62", "section no. 62"), a section without a number of its own ("subsection (b)", "such section", "the following section"), and
     a number that other words part from the name ("62 and, for a household, 63").
     """
 
@@ -880,7 +882,8 @@ def _sections_printed(shown: str) -> tuple[_Names, _Ranges]:
     named = set()
     for before, number, behind, of_law in _PLACE.findall(shown):
         if number.casefold() in listed_numbers:
-            title = before or behind or ("law" if of_law else "")
+            # A public law has no section "273.2" or "1396a".
+            title = before or behind or ("law" if of_law and number.isdigit() else "")
             named.add((number.casefold(), title))
     # A number whose place has another form ("7CFR273.2").
     lost = listed_numbers - {number for number, _title in named}
@@ -992,7 +995,9 @@ class _ReplacedSections:
         if not rows[0]:
             return None  # the attested release had no words of it to compare
         if self._statuses[section][0] != self._statuses[section][1]:
-            return f"{section} is repealed, in whole or in part, in one release only"
+            return (
+                f"{section} or a part of it is repealed or reserved in one release only"
+            )
         if self._same_source(section):
             return None
         texts = []
@@ -1083,7 +1088,7 @@ def _without_number(heading: str, path: str) -> str:
     own = _section_and_number(path)
     if own is None:
         return heading
-    mark = rf"\W*(?:sec(?:tion|\.)\s*)?{re.escape(own[1])}(?![\w-]|\.\d)"
+    mark = rf"\W*(?:sec(?:tion|\.)\s*)?{re.escape(own[1])}(?![\w(-]|\.\d|\s+of\b)"
     return re.sub(rf"\A{mark}", "", _shown(heading), flags=re.I)
 
 
@@ -2887,7 +2892,11 @@ def _view_of(local: Any) -> CorpusView:
         resolve_local_corpus_source,
     )
     from axiom_encode.harness.evals import resolve_corpus_source_unit
-    from axiom_encode.harness.surrounding_context import ancestor_texts, page_blocks
+    from axiom_encode.harness.surrounding_context import (
+        _ancestor_paths,
+        ancestor_texts,
+        page_blocks,
+    )
 
     @functools.cache
     def unit(requested: str) -> ResolvedUnitEvidence:
@@ -2981,10 +2990,13 @@ def _view_of(local: Any) -> CorpusView:
 
     def headings(citation_path: str) -> tuple[str, ...]:
         rows = _class_rows(*citation_path.split("/")[:2])
-        parts = citation_path.split("/")
-        paths = ("/".join(parts[:end]) for end in range(len(parts), 2, -1))
+        steps = sorted(_steps_above(citation_path), key=len, reverse=True)
+        # In a flat list a row stands above another by its number.
+        paths = [citation_path, *_ancestor_paths(citation_path, rows), *steps]
         return tuple(
-            rows[path].heading for path in paths if path in rows and rows[path].heading
+            rows[path].heading
+            for path in dict.fromkeys(paths)
+            if path in rows and rows[path].heading
         )
 
     def _relocated_digest(resolved: Any) -> str | None:

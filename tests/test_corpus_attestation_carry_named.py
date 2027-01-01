@@ -491,6 +491,63 @@ def test_the_number_of_a_section_in_its_own_heading_is_no_name(
     assert _carries(verdict) is carries, verdict
 
 
+@pytest.mark.parametrize(
+    "unit, heading, changed",
+    [
+        # The number of another section, and that of the same one in another title.
+        (UNIT, "\u00a7 1087e-1. Terms of loans", "us/statute/20/1087e-1"),
+        ("us/statute/42/403/b", "Section 403 of title 26 plans", "us/statute/26/403"),
+        ("us/statute/42/403/b", "Section 403(b) plans", "us/statute/26/403"),
+    ],
+)
+def test_a_heading_that_begins_with_the_name_of_another_section(
+    tmp_path, unit, heading, changed
+):
+    beside = {unit.rpartition("/")[0]: {"body": None, "heading": heading}}
+    for after, carries in ((OLD, True), (NEW, False)):
+        verdict = _verdict(
+            tmp_path,
+            "A rule.",
+            {changed: OLD},
+            {changed: after},
+            unit=unit,
+            beside=beside,
+        )
+        assert _carries(verdict) is carries, verdict
+
+
+def test_the_heading_of_a_row_above_in_a_flat_list_counts(tmp_path):
+    """9068 stands above 9068.3 by its number."""
+
+    chapter = "us-de/regulation/title-16/9000"
+    above = {"body": "Terms.", "heading": "As 7 CFR 273.2(f)"}
+    above["metadata"] = {"section_label": "9068"}
+    verdict = _verdict(
+        tmp_path,
+        {"body": "A rule.", "metadata": {"section_label": "9068.3"}},
+        {RULE: OLD},
+        {RULE: NEW},
+        unit=f"{chapter}/9068.3",
+        scope=("us-de", "regulation", "2026-01-08-state"),
+        sets=(RULES, RULES_NEXT),
+        beside={f"{chapter}/9068": above},
+    )
+    assert not _carries(verdict)
+
+
+@pytest.mark.parametrize("title, carries", [("7-cfr", False), ("8-cfr", True)])
+def test_a_title_with_a_word_in_its_path(tmp_path, title, carries):
+    rule = f"us/regulation/{title}/273/2"
+    verdict = _verdict(
+        tmp_path,
+        "See 7 CFR 273.2.",
+        {rule: OLD},
+        {rule: NEW},
+        sets=(RULES, RULES_NEXT),
+    )
+    assert _carries(verdict) is carries, verdict
+
+
 def test_the_text_of_a_unit_that_the_file_does_not_cite_counts(tmp_path):
     verdict = _verdict(
         tmp_path, "See section 62.", {INCOME: OLD}, {INCOME: NEW}, cited=()
@@ -570,7 +627,12 @@ def test_a_whole_section_in_place_of_a_part_of_it_counts(tmp_path, words, kept):
 
 @pytest.mark.parametrize(
     "before, after, carries",
-    [(None, "repealed", False), ("repealed", None, False), ("repealed",) * 2 + (True,)],
+    [
+        (None, "repealed", False),
+        ("repealed", None, False),
+        ("repealed", "reserved", False),
+        ("repealed", "repealed", True),
+    ],
 )
 @pytest.mark.parametrize(
     "path, whole", [(INCOME, True), (f"{INCOME}/b", True), (f"{INCOME}/b", False)]
@@ -893,6 +955,13 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("section 62(a) of the Example Act (Pub. L. 99-272)", "62@law"),
         ("section 62 of the Internal Revenue Code (Pub. L. 99-514)", "62"),
         ("section 62 of the same title (Pub. L. 99-514)", "62"),
+        ("section 62 of the IRC of 1986 (Pub. L. 99-514)", "62"),
+        ("section 62 of the IRC, and the Example Act (P.L. 96-212)", "62"),
+        ("section 62 of the plan, and the Example Act (P.L. 96-212)", "62"),
+        ("section 62 of the loan rules (Pub. L. 88-525)", "62"),
+        ("section 273.2 of the Example Act (Pub. L. 88-525)", "273.2"),
+        ("section 1396a of the Example Act (Pub. L. 88-525)", "1396a"),
+        (f"section 62 of the {'long ' * 17}Act (Pub. L. 88-525)", "62"),
         ("section 62 of the plan. See the act (Pub. L. 99-514)", "62"),
         ("subsection (b) of such section and section 62", "62"),
         ("section 62 without regard to subsection (b) thereof", "62"),
