@@ -42557,7 +42557,12 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
     """
 
     lead = _PRINTED_FORMULA_LEAD.match(text)
-    start = lead.end() if lead else 0
+    return _read_printed_formula(text, lead.end() if lead else 0)
+
+
+def _read_printed_formula(text: str, start: int) -> _PrintedFormula | None:
+    """Read from the first operand through the end of the definitions."""
+
     tokens: list[re.Match[str]] = []
     end = len(text)
     depth = 0
@@ -42645,6 +42650,139 @@ def _whole_printed_formula(text: str) -> _PrintedFormula | None:
                     tuple(sorted(values.items())),
                 )
     return None
+
+
+_NZ_FORMULA_LEAD_END = re.compile(
+    r"\b(?:the\s+formula\s+is|(?:using|from|by)\s+the\s+(?:following\s+)?"
+    r"formula|the\s+following\s+formula)\s*[:—]\s*",
+    re.IGNORECASE,
+)
+# In MB 2 the condition describes the period whose income is annualised.
+# Keep that complete introduction separate from general conditional leads.
+_NZ_INCOME_PERIOD_LEAD = re.compile(
+    r"Calculation of adjustment (?:1 )?If a person['’]s income is calculated "
+    r"for a period that is less or more than a year, their family scheme income "
+    r"must be adjusted by an amount calculated"
+)
+_NZ_PRINTED_ITEM = re.compile(
+    r"\b(?:full-year abatement|net family scheme income|credit period in months)\b"
+)
+
+
+@functools.lru_cache(maxsize=4096)
+def _nz_division_after_sentence(text: str) -> _PrintedFormula | None:
+    """Read one explicit division after an unambiguous formula introduction."""
+
+    if "÷" not in text or not (end := _NZ_FORMULA_LEAD_END.search(text)):
+        return None
+    lead = " ".join(text[: end.start()].split())
+    lead = lead.removeprefix("When this section applies ")
+    if not _NZ_INCOME_PERIOD_LEAD.fullmatch(lead) and (
+        re.search(r"[.;:=—÷−]|\b(?:where|provided|except|subject to)\b", lead, re.I)
+        or not (_NOT_IN_PRINTED_NAME - _AROUND_PRINTED_FORMULA).isdisjoint(
+            re.findall(r"[^\W\d_]+", lead.casefold())
+        )
+        or _UNREAD_OPERATION.search(lead)
+        or _formula_operation_kinds(lead)
+        or any(pattern.search(lead) for pattern in _MARKED_CLAUSE_OPERATIONS.values())
+    ):
+        return None
+    # These item names contain a hyphen or a word ("net", "in") that
+    # would otherwise end the reading. Keep the same names in definitions.
+    body = _NZ_PRINTED_ITEM.sub(
+        lambda m: m[0].replace("-", "").replace(" ", ""), text[end.end() :]
+    )
+    if re.search(r"\b(?:if|unless|less|plus)\b", body, re.I):
+        return None
+    printed = _read_printed_formula(body, 0)
+    if (
+        printed is None
+        or "÷" not in printed.printed
+        or _PRINTED_DEFINITIONS_LEAD.fullmatch(body[len(printed.printed) :])
+    ):
+        return None
+    return printed
+
+
+def _nz_product_operand(node: ast.expr) -> ast.expr:
+    """Look through rounding or a bound on one identifiable product."""
+
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.func.id == "round" and node.args:
+            node = node.args[0]
+        elif node.func.id in {"max", "min"}:
+            products = [
+                arg
+                for arg in node.args
+                if isinstance(arg, ast.Call)
+                or (
+                    isinstance(arg, ast.BinOp)
+                    and isinstance(arg.op, (ast.Mult, ast.Div))
+                )
+            ]
+            if len(products) != 1:
+                break
+            node = products[0]
+        else:
+            break
+    return node
+
+
+def _nz_product_factors(
+    expression: ast.expr, environment: dict[str, Any]
+) -> tuple[list[Decimal | str | None], list[Decimal | str | None]]:
+    """Separate the outer factors. An opaque operand still counts once."""
+
+    above: list[Decimal | str | None] = []
+    below: list[Decimal | str | None] = []
+
+    def visit(node: ast.expr, inverted: bool) -> None:
+        node = _nz_product_operand(node)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
+            visit(node.left, inverted)
+            visit(node.right, inverted ^ isinstance(node.op, ast.Div))
+            return
+        factor: Decimal | str | None = None
+        if isinstance(node, (ast.Name, ast.Constant)):
+            factor = _rulespec_runtime_decimal(
+                node.value
+                if isinstance(node, ast.Constant)
+                else environment.get(node.id)
+            )
+            if factor is None and isinstance(node, ast.Name):
+                factor = node.id.casefold()
+        if factor != 1:
+            (below if inverted else above).append(factor)
+
+    visit(expression, False)
+    return above, below
+
+
+def _nz_matches_printed_divisors(
+    printed: _PrintedFormula, formula: str, environment: dict[str, Any]
+) -> bool:
+    """Compare only what the outer product establishes about division."""
+
+    expression = ast.parse(printed.expression, mode="eval").body
+    above, below = _nz_product_factors(expression, dict(printed.values))
+    if not below:
+        return True
+    try:
+        rule = ast.parse(formula.strip(), mode="eval").body
+    except SyntaxError:
+        return True
+    if isinstance(_nz_product_operand(rule), ast.Call):
+        return True
+    top, bottom = _nz_product_factors(rule, environment)
+    # Only literals and bound numbers have to recur. Names need not agree,
+    # but an identifiable factor cannot change sides.
+    required = Counter(value for value in below if isinstance(value, Decimal))
+    return (
+        len(bottom) == len(below)
+        and required <= Counter(bottom)
+        and (set(below) - set(above) - {None}).isdisjoint(top)
+        and (set(above) - set(below) - {None}).isdisjoint(bottom)
+    )
 
 
 def _linked_printed_names(
@@ -42791,6 +42929,7 @@ def _formula_has_printed_arithmetic_shape(
     and constants need exact bindings when the symbolic reader also finds
     arithmetic. A New Zealand division read only by the fallback must also
     match as an identity, but its letters need no matching rule names.
+    A further reading after a New Zealand formula lead compares divisors.
     """
 
     printed = _whole_printed_formula(printed_text)
@@ -42800,6 +42939,13 @@ def _formula_has_printed_arithmetic_shape(
         stated = {}
     else:
         topology = _explicit_source_arithmetic_topology(printed_text)
+        if (
+            nz
+            and printed is None
+            and topology is None
+            and (led := _nz_division_after_sentence(printed_text))
+        ):
+            return _nz_matches_printed_divisors(led, formula, environment)
         # A reference that the cleaning took out of the formula may be part of a name.
         if printed is None or printed.printed not in raw_text:
             return topology is None or topology == _formula_arithmetic_topology(

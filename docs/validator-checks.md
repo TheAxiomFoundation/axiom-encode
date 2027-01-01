@@ -2369,6 +2369,23 @@ subtraction in `a × (1 − ((b + c + d) ÷ e))` changes the value.
 It does not ask for the shape of `weeks × rate ÷ weeks` inside
 `weeks × rate ÷ weeks in the year`.
 
+When neither comparison nor the symbolic arithmetic reader finds a formula,
+the check looks for one division after “the formula is—”, “using the formula—”
+or “the following formula:”. A heading and subsection number can precede
+the sentence. A full stop or definitions of the formula’s own items can follow
+it. A second calculation, a condition or words such as “less” or “plus”
+prevent this reading. The complete introduction in Income Tax Act section
+MB 2 identifies the period to annualise, so its “If … less or more than a
+year” belongs to the introduction.
+
+The check separates the outer product into numerator and denominator factors,
+looking through `max`, `min` and `round` and ignoring factors of 1.
+The divisor counts must agree, and a factor identified on just one side of
+the printed division cannot appear on the other side in the rule.
+For `prescribed amount × days ÷ 365`, the divisor must be 365 or a name
+bound to 365. The rule can calculate the prescribed amount by subtraction,
+multiply by a further share and put the factors in any order.
+
 **Family scheme.** For a rule about a person, the Income Tax Act name
 “family scheme” alone gives no evidence that the rule applies to a family.
 An independent reference to a unit still counts. See [Names that hold

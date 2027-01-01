@@ -1,6 +1,7 @@
 """New Zealand legislation excerpts and test-only rules and readings."""
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -522,6 +523,298 @@ def test_nz_division_compares_the_complete_formula(monkeypatch, text, rule):
 )
 def test_partial_expression_does_not_supply_a_division_shape(text):
     assert sc._nz_printed_division(text) is None
+
+
+# The probes record the first 170 characters of the text and 160 of the
+# rule. These test completions retain the openings, including both readings
+# of the subsection label. The test environments supply the named constants.
+LC_CREDIT = (
+    "Amount of credit 2 For the credit period, the person has a tax credit equal "
+    "to the positive amount calculated using the formula— "
+    "(person's credit − full year abatement) × credit period in months ÷ 12."
+)
+MB_ADJUSTMENT = (
+    "Calculation of adjustment 1 If a person’s income is calculated for a period "
+    "that is less or more than a year, their family scheme income must be adjusted "
+    "by an amount calculated using the following formula: "
+    "family scheme income × 365 ÷ days."
+)
+MD_CREDIT = "Formula 2 The formula is— prescribed amount × days ÷ 365."
+MD_ABATEMENT = "Formula 2 The formula is— full-year abatement × days ÷ 365."
+ME_CREDIT = (
+    "Formula 2 The formula is— (prescribed amount − net family scheme income) "
+    "× weekly periods ÷ 52."
+)
+MG_CREDIT = (
+    "Best Start tax credit for dependent child 1 For the purposes of section "
+    "MG 1(3)\ufeff(a) , the person’s Best Start tax credit for the entitlement "
+    "period for the dependent child is calculated using the formula— "
+    "prescribed amount × days ÷ 365."
+)
+MG_ABATEMENT = (
+    "When this section applies 1 For the purposes of section MG 1(3)\ufeff(b) "
+    "the person’s Best Start credit abatement for the entitlement period is "
+    "calculated using the formula— full-year abatement × days ÷ 365."
+)
+MB_DEFINITIONS = (
+    "Definition of items in formula 2 In the formula,— a person’s family scheme "
+    "income is the person’s income calculated under subparts MB to MG and MZ : "
+    "b days is the total number of days in the period."
+)
+MD_ENTITLEMENT = (
+    "Entitlement 1 A person who qualifies under section MC 2 (Who qualifies for "
+    "entitlements under family scheme?) is entitled to an amount of family tax "
+    "credit calculated using the formula in subsection (2)."
+)
+ME_DEFINITIONS = (
+    "Definition of items in formula 3 In the formula,— prescribed amount is "
+    "$36,604 : net family scheme income is the net family scheme income, "
+    "calculated using the formula in subsection (4)."
+)
+
+
+def formula_readings(text):
+    return text, text.replace(" 2 The formula", " The formula")
+
+
+MD_REFERENCES = (
+    MD_ENTITLEMENT,
+    MD_ENTITLEMENT.replace(" 1 A", " A").replace("section MC 2", "#"),
+)
+ME_ITEMS = (
+    ME_DEFINITIONS,
+    ME_DEFINITIONS.replace(" 3 In", " In").replace("subsection (4)", "#"),
+)
+PERSON_INCOME = "person_net_family_scheme_income_under_section_me_3"
+PARTNER_INCOME = "partner_net_family_scheme_income_under_section_me_3"
+
+
+def minimum_family_credit(income):
+    return (
+        f"max(0, (minimum_family_prescribed_amount - {income}) "
+        "* full_time_earner_weeks_under_section_ma_7 / minimum_family_weekly_divisor)"
+    )
+
+
+# Texts in probe order, rule, constants.
+DIVISION_READINGS = {
+    "lc-13": (
+        (LC_CREDIT, LC_CREDIT.replace(" 2 For", " For")),
+        "(section_lc_13_persons_credit - section_lc_13_full_year_abatement) "
+        "* section_lc_13_credit_period_months / section_lc_13_months_divisor",
+        {"section_lc_13_months_divisor": 12},
+    ),
+    "mb-2": (
+        (
+            MB_ADJUSTMENT,
+            MB_DEFINITIONS,
+            MB_DEFINITIONS.replace(" 2 In", " In")
+            .replace(" a person", " person")
+            .replace(" b days", " days"),
+        ),
+        "family_scheme_income * annual_multiplier / days",
+        {"annual_multiplier": 365},
+    ),
+    "md-3-expanded": (
+        MD_REFERENCES + formula_readings(MD_CREDIT),
+        "(section_md_3_prescribed_amount - (section_md_3_eldest_child_amount "
+        "* eldest_child_exclusive_care_share + section_md_3_other_child_amount "
+        "* other_children_exclusive_care_share)) "
+        "* entitlement_period_days_under_section_mc_11 / section_md_3_days_divisor",
+        {"section_md_3_days_divisor": 365},
+    ),
+    "md-3": (
+        MD_REFERENCES + formula_readings(MD_CREDIT),
+        "section_md_3_prescribed_amount * entitlement_period_days_under_section_mc_11 "
+        "/ section_md_3_days_divisor",
+        {"section_md_3_days_divisor": 365},
+    ),
+    "md-13": (
+        formula_readings(MD_ABATEMENT),
+        "section_md_13_full_year_abatement * section_md_13_abatement_days "
+        "/ section_md_13_annual_day_divisor",
+        {"section_md_13_annual_day_divisor": 365},
+    ),
+    "me-1": (
+        ME_ITEMS + formula_readings(ME_CREDIT),
+        "(minimum_family_prescribed_amount - minimum_family_net_scheme_income) "
+        "* section_me_1_weekly_periods / minimum_family_weekly_divisor",
+        {"minimum_family_weekly_divisor": 52},
+    ),
+    "me-1-couple": (
+        ME_ITEMS + formula_readings(ME_CREDIT),
+        minimum_family_credit(f"({PERSON_INCOME} + {PARTNER_INCOME})"),
+        {"minimum_family_weekly_divisor": 52},
+    ),
+    "me-1-person": (
+        ME_ITEMS + formula_readings(ME_CREDIT),
+        minimum_family_credit(PERSON_INCOME),
+        {"minimum_family_weekly_divisor": 52},
+    ),
+    "mg-2": (
+        (MG_CREDIT,),
+        "section_mg_2_prescribed_amount * entitlement_period_days_under_section_mc_11 "
+        "/ section_mg_2_days_divisor * (1 - other_person_exclusive_care_proportion)",
+        {"section_mg_2_days_divisor": 365},
+    ),
+    "mg-3": (
+        (
+            MG_ABATEMENT,
+            MG_ABATEMENT.replace(" 1 For", " For").replace(
+                "section MG 1(3)\ufeff(b) ", ""
+            ),
+        ),
+        "section_mg_3_full_year_abatement * section_mg_3_days / section_mg_3_year_divisor",
+        {"section_mg_3_year_divisor": 365},
+    ),
+}
+
+
+def division_matches(text, rule, constants=None):
+    return sc._formula_has_printed_arithmetic_shape(
+        rule,
+        constants or {},
+        printed_text=text,
+        raw_text=text,
+        source_text=text,
+        nz=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "text,rule,constants",
+    [
+        pytest.param(text, rule, constants, id=f"{reading}-{line}")
+        for reading, (texts, rule, constants) in DIVISION_READINGS.items()
+        for line, text in enumerate(texts, 1)
+    ],
+)
+def test_division_after_sentence(text, rule, constants):
+    turned = re.sub(r"([\w.]+)\s*/\s*([\w.]+)", r"\2 / \1", rule, count=1)
+    assert turned != rule
+    assert division_matches(text, rule, constants)
+    assert division_matches(text, turned, constants) == ("÷" not in text)
+
+
+def test_division_keeps_named_divisor_below_and_multiplier_above():
+    assert division_matches(MB_ADJUSTMENT, "income * 365 / period_days")
+    assert not division_matches(MB_ADJUSTMENT, "income * 365 * days / period_days")
+    assert not division_matches(MB_ADJUSTMENT, "income * period_days / 365")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "(amount - (eldest + others)) * days / 365",
+        "(amount - eldest / share) * days / 365",
+        "amount * days / 365 * (1 - share)",
+        "days * (amount / year)",
+        "max(0, days / year * amount)",
+        "max(0, amount * days / year) * share",
+        "min(amount * days / year, limit)",
+        "round(amount / year * days, 2)",
+        "1 * amount / (year / days) / unit",
+    ],
+)
+def test_division_keeps_outer_factors(rule):
+    assert division_matches(MD_CREDIT, rule, {"year": 365, "unit": 1})
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "amount * 365 / days",
+        "amount * days * 365 / year",
+        "amount * days / 52",
+        "amount * days / unknown",
+        "amount * days / year / extra",
+        "amount * days / (extra * year)",
+        "amount * days * year",
+        "max(0, amount * year / days)",
+        "max(0, amount * year / days) * share",
+        "min(limit, amount * year / days)",
+        "round(amount * year / days, 2)",
+    ],
+)
+def test_division_requires_just_the_printed_divisor(rule):
+    assert not division_matches(MD_CREDIT, rule, {"year": 365})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The following formula: full-year abatement × days ÷ 365.",
+        "Formula\n2\nThe formula is—\nfull-year abatement × days ÷ 365.",
+        MD_CREDIT + " In the formula,— days is the period in days.",
+        MD_CREDIT + "\nwhere—\nprescribed amount is the annual amount.",
+    ],
+)
+def test_division_after_heading_or_before_definitions(text):
+    assert division_matches(text, "amount * days / 365")
+    assert not division_matches(text, "amount * 365 / days")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        MD_CREDIT + " " + MD_ABATEMENT,
+        "rate × days ÷ 52. " + MD_CREDIT,
+        "If the person qualifies, " + MD_CREDIT,
+        "Unless excluded, " + MD_CREDIT,
+        "Pay the credit less " + MD_CREDIT,
+        "Pay the credit plus " + MD_CREDIT,
+        MD_CREDIT[:-1] + " if the person qualifies.",
+        MD_CREDIT[:-1] + " plus expenses.",
+        MD_CREDIT + " where rate is the annual amount.",
+        MD_CREDIT + " where—",
+        MD_CREDIT + " where days is the period ÷ 2.",
+        MB_ADJUSTMENT.replace("less or more than a year", "less than a month"),
+    ],
+)
+def test_division_leaves_ambiguous_text_alone(text):
+    assert division_matches(text, "amount * 365 / days")
+    assert division_matches(text, "amount * days / 365")
+
+
+@pytest.mark.parametrize(
+    "path,publisher,expected",
+    [
+        (ITA + "md-13", True, False),
+        (ITA + "md-13", False, True),
+        ("us/test", True, True),
+    ],
+)
+def test_division_after_sentence_needs_marked_nz_row(path, publisher, expected):
+    text = MD_ABATEMENT.replace(" 2 The", " The")
+    marks = marked(text, path, "Formula", "heading") if publisher else None
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "credit", text, 0, len(text), publisher_spans=marks
+    )
+    assert (
+        sc._formula_execution_matches_source_branch(
+            sc._FormulaExecution((), "abatement * 365 / days", None, False, {}),
+            branch,
+            interval=None,
+            formula_environment={},
+            source_text=text,
+            corpus_citation_path=path,
+            extract_numeric_occurrences=EXTRACT,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The credit is calculated using the formula— amount × days ÷ 365.",
+        "The credit is calculated from the formula—\n(a ÷ 365) × b.",
+    ],
+)
+def test_division_keeps_existing_value_comparison(text):
+    assert division_matches(text, "amount * days / 365")
+    assert not division_matches(text, "amount * days / 365 * extra")
 
 
 REFERENCE = "Section MB 2"
