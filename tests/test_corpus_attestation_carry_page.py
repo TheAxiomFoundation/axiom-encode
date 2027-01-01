@@ -233,6 +233,11 @@ def test_a_page_in_two_sets_that_reads_the_same_carries(tmp_path, case, stays):
     assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
+def test_the_heading_of_the_same_page_moves_along(tmp_path):
+    verdict = _in_two_sets(tmp_path, _page(), title=True)
+    assert verdict.status is CarryStatus.CARRIED, verdict.reasons
+
+
 def test_a_page_in_two_sets_differs_in_the_set_that_was_replaced(tmp_path):
     texts, numbers = CHANGES["a word"]
     _assert_named(_in_two_sets(tmp_path, texts, stays=True), numbers)
