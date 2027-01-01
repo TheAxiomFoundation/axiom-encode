@@ -1,0 +1,109 @@
+When this section applies
+1
+This section applies when—
+a
+a person who owns or carries on a business has mixed-age cows on hand at the start of an income year (the cull year ) before the 2028–29 income year that they—
+i
+use for breeding in the ordinary course of carrying on the business; and
+ii
+valued under the national standard cost scheme or the cost price method in the previous income year; and
+b
+in the cull year, some or all of the person’s cattle (the destroyed cattle ) are destroyed, because of Mycoplasma bovis , pursuant to—
+i
+a power exercised under section 121 of the Biosecurity Act 1993 :
+ii
+a direction given under section 122 of that Act; and
+c
+either,—
+i
+if the cull year is before the 2019–20 income year, the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person has on hand at the end of the income year following the cull year is at least 75% of the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person had on hand at the start of the cull year; or
+ii
+in any other case, the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person expects to have on hand at the end of the income year following the cull year is at least 75% of the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person had on hand at the start of the cull year.
+Timing of income
+2
+The person may choose to allocate the amount of income calculated using the formula in subsection (5) equally between the 6 income years following the cull year.
+Timing of deduction
+3
+When a person makes an election under subsection (2), part of any deduction that the person is allowed for the value that their livestock valued under subpart EC (Valuation of livestock) had at the end of the income year before the cull year, as calculated under section EC 2 (Valuation of livestock), is allocated equally between the 6 income years following the cull year. The part must reflect the value, as calculated under that section at the end of the income year before the cull year using whichever of the national standard cost scheme or the cost price method the person used in the income year before the cull year, of the same number of each class of livestock to which the amount of income allocated under subsection (2) relates.
+Business ceasing
+4
+If the person stops owning or carrying on the business in an income year (the cessation year ) before the seventh income year following the cull year, to the extent to which it has not been allocated to income years before the cessation year,—
+a
+the amount of income calculated using the formula in subsection (5) is allocated to the cessation year; and
+b
+the part of any deduction allocated under subsection (3) is allocated to the cessation year.
+First formula
+5
+The formula referred to in subsections (2) and (4) is—
+Σ(number × (sale proceeds + compensation) ÷ culled stock).
+Definition of items in formula
+6
+The items in the formula in subsection (5) are defined in subsections (7) to (11).
+Σ
+7
+Σ is the symbol for the summation of the amounts calculated using the formula in the brackets that follow that symbol for each of the following classes of each of the beef cattle and dairy cattle types of livestock:
+a
+rising 1 year heifers:
+b
+rising 2 year heifers:
+c
+mixed-age cows:
+d
+breeding bulls.
+Number
+8
+Number , for a class of livestock, is the number that is the lesser of the following 2 numbers, or the first number if they are the same:
+a
+the number that is the greater of zero and the number calculated using the formula in subsection (12):
+b
+the number of livestock of that class that—
+i
+were breeding stock or stock that the person expected to be capable of, and intended to be used for, breeding upon reaching maturity; and
+ii
+the person valued under the national standard cost scheme or the cost price method in the income year before the cull year.
+Sale proceeds
+9
+Sale proceeds , for a class of livestock, is the amount of income the person derives as consideration for the disposal of livestock of that class, including their carcasses, that are part of the destroyed cattle.
+Compensation
+10
+Compensation , for a class of livestock, is the amount of income the person derives that is compensation to which the person is entitled under section 162A of the Biosecurity Act 1993 and that the person receives by the end of the income year following the cull year, but only to the extent to which that compensation is for—
+a
+any excess of the value of the destroyed cattle that belong to that class used in the calculation of that compensation over the amount of income described in subsection (9) for that class; and
+b
+any excess of the cost of replacement cattle of the same class that the person acquires and intends to be used for breeding over the amount of income that would, in the absence of this paragraph, be described in this subsection.
+Culled stock
+11
+Culled stock , for a class of livestock, is the number of livestock of that class that are part of the destroyed cattle.
+Second formula
+12
+The formula referred to in subsection (8) is—
+valuation method breeding stock + culled stock – opening stock.
+Definition of items in second formula
+13
+In the formula in subsection (12), for a class of livestock,—
+a
+valuation method breeding stock is the number of livestock of that class that—
+i
+were breeding stock or stock that the person expected to be capable of, and intended be used for, breeding upon reaching maturity; and
+ii
+the person valued under the national standard cost scheme or the cost price method in the income year before the cull year:
+b
+culled stock is the number of livestock of that class that are part of the destroyed cattle:
+c
+opening stock is the number of livestock of that class that the person had on hand at the start of the cull year.
+How elections made
+14
+A person makes an election under subsection (2) by notifying the Commissioner,—
+a
+if the cull year is the 2020–21 income year or an earlier income year, by the date of filing their return of income for the 2020–21 income year; or
+b
+in any other case, by the date of filing their return of income for the cull year.
+Elections irrevocable
+15
+An election made under subsection (2) cannot be revoked.
+When election treated as never having been made
+16
+A person who makes an election under subsection (2) is treated as never having made the election if the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person has on hand at the end of the income year following the cull year is less than 75% of the number of mixed-age cows valued under the national standard cost scheme or the cost price method that the person had on hand at the start of the cull year.
+Relationship with sections CG 6 and DB 49
+17
+This section overrides sections CG 6 (Receipts from insurance, indemnity, or compensation for trading stock) and DB 49 (Adjustment for opening values of trading stock, livestock, and excepted financial arrangements).

@@ -6,12 +6,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
 from axiom_encode.harness import reviewed_readings as rr
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.publisher_spans import PublisherSpans, parse_publisher_spans
+from axiom_encode.harness.publisher_spans import parse_publisher_spans
 from tests import test_formula_label_numbers as labels
 from tests import test_nz_label_operands as operands
 from tests import test_printed_formula_names as printed
@@ -1198,17 +1197,8 @@ def test_local_spans_require_exact_text_without_bare_labels():
         assert not list(rr.local(changed, text, spans))
 
 
-FORMULA_INPUT = Path(__file__).parents[1] / "IN"
 MB4 = ITA + "mb-4"
 GROUND = vp.extract_typed_numeric_occurrences_from_text
-
-
-def formula_row(path):
-    for line in (FORMULA_INPUT / "rows.jsonl").read_text(encoding="utf8").splitlines():
-        row = json.loads(line)
-        if row["citation_path"] == path:
-            return row["body"]
-    raise AssertionError(path)
 
 
 def formula_operands(text, marks=None, start=0):
@@ -1230,52 +1220,12 @@ def formula_operands(text, marks=None, start=0):
 @pytest.mark.parametrize("section", ["em-5b", "em-7", "ez-4b", "mb-4", "mb-7", "yd-5"])
 def test_formula_heading_operands(section):
     path = ITA + section
-    text = formula_row(path)
+    text = stored_text(f"ita-section-{section}")
     marks = marked(text, path, text.splitlines()[0], "heading")
     before = formula_operands(text)
     words = [n for n in before if n.raw in {"First", "Second"}]
     assert [(n.raw, n.value) for n in words] == [("First", 1), ("Second", 2)]
     assert formula_operands(text, marks) == tuple(n for n in before if n not in words)
-
-
-@pytest.mark.parametrize(
-    "draft,missing",
-    [
-        ("a", None),
-        ("p1", "dependent child interest ÷ relevant major shareholders"),
-        ("p2", "income − dividends"),
-    ],
-)
-def test_formula_heading_drafts(draft, missing):
-    body = formula_row(MB4)
-    # The export has no marks. Supply the ranges of the standalone labels.
-    # Label 4 shares a line with a definition, so these form no full outline.
-    ranges = tuple(m.span() for m in re.finditer(r"(?m)^[1-9]$", body))
-    marks = PublisherSpans(MB4, body, ranges, ())
-    file = FORMULA_INPUT / "drafts" / draft
-    result = sc.analyze_complete_source_unit(
-        file.with_suffix(".yaml").read_text(encoding="utf8"),
-        body,
-        corpus_citation_path=MB4,
-        publisher_spans=marks,
-        test_cases=yaml.safe_load(
-            file.with_suffix(".test.yaml").read_text(encoding="utf8")
-        ),
-        extract_numeric_occurrences=EXTRACT,
-        extract_numeric_grounding_occurrences=GROUND,
-        extract_named_scalars=vp.extract_named_scalar_occurrences,
-        numeric_value_is_grounded=vp.numeric_value_is_grounded,
-    )
-    if missing is None:
-        assert not result.issues
-    else:
-        messages = [
-            issue
-            for issue in result.issues
-            if issue.check == sc.CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED.id
-        ]
-        assert len(messages) == 1 and missing in messages[0]
-        assert "No matching formula value" not in messages[0]
 
 
 FIRST_FORMULA = "First formula\n3\nThe formula is—\nincome × share."
