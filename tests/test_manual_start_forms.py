@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from datetime import date
 
 import pytest
@@ -35,18 +36,10 @@ def basis(text, start, path=MANUAL):
 
 
 KNOWN_BAD = [
-    # Arkansas: the manual stamp behind a section heading.
-    ("4420 Household Goods SNAP Manual 07/01/02 The following items", "2002-07-01"),
-    # Maryland (a month), Montana and New York: revision stamps. Iowa is read
-    # below on the printed reader only.
-    ("Income and deductions REVISED JANUARY 2025", "2025-01-01"),
+    # Montana and New York: revision stamps. Iowa is read below on the printed
+    # reader only.
     ("Section 1301 Revised: 08/22/2022 Page 2", "2022-08-22"),
     ("LDSS-4826 Rev. 3/2022 page 1 of 4", "2022-03-01"),
-    # Michigan: a bulletin number in the page head.
-    ("BEM 400 1 of 77 ASSETS BPB 2026-012 5-1-2026", "2026-05-01"),
-    # Missouri: memo lines.
-    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2020-05-15"),
-    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2004-10-22"),
     # Pennsylvania: reissued or updated, replacing an older day.
     ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
     ("Reissued March 1, 2012, replacing March 13, 2007", "2007-03-13"),
@@ -61,7 +54,6 @@ KNOWN_BAD = [
         "Change log: Section 2.3 revised 03/01/2024; Section 4.1 updated 04/01/2024",
         "2024-03-01",
     ),
-    ("Section 2.3 03/01/2024\n\nSection 4.1 04/01/2024", "2024-03-01"),
     # South Carolina: a change log that dates a change of the page.
     (
         "This section has been updated effective October 1, 2026, to reflect the "
@@ -70,16 +62,35 @@ KNOWN_BAD = [
     ),
     # USDA waiver list.
     ("Updated to show waivers in effect as of October 1, 2025", "2025-10-01"),
-    # Alaska transmittal head, an appendix foot line, a Vermont release note.
+    # Alaska transmittal head and a Vermont release note.
     ("TRANSMITTAL 26-3\nDATE: September 1, 2026\nTO: All staff", "2026-09-01"),
-    ("Appendix C-3-A 10/1/2026 Page 1 of 1", "2026-10-01"),
     ("Release # 25-4 Date: 10/01/2025", "2025-10-01"),
     # Other stamps: an issue date, a day with no word, a person's day.
     ("Issue Date: 10/01/2025", "2025-10-01"),
     ("Paid July 1, 2024.", "2024-07-01"),
     ("The person entered on July 1, 2024.", "2024-07-01"),
+    # A number in front of the day is no cell under an "Effective Date" head.
+    ("EFFECTIVE DATE OF CHANGES\n\nSection 1234 07/01/2002 applies.", "2002-07-01"),
     ("[1] Revised 3-13-12", "2012-03-13"),
     ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),
+]
+
+# Refused on main already (a title or notice line, a manual stamp): guards that the
+# forms keep them refused.
+REGRESSION_GUARDS = [
+    # Arkansas: the manual stamp behind a section heading.
+    ("4420 Household Goods SNAP Manual 07/01/02 The following items", "2002-07-01"),
+    # Maryland: a revision month in the foot line.
+    ("Income and deductions REVISED JANUARY 2025", "2025-01-01"),
+    # Michigan: a bulletin number in the page head.
+    ("BEM 400 1 of 77 ASSETS BPB 2026-012 5-1-2026", "2026-05-01"),
+    # Missouri: memo lines.
+    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2020-05-15"),
+    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2004-10-22"),
+    # South Carolina: a change log that lists the days of other sections.
+    ("Section 2.3 03/01/2024\n\nSection 4.1 04/01/2024", "2024-03-01"),
+    # An appendix foot line.
+    ("Appendix C-3-A 10/1/2026 Page 1 of 1", "2026-10-01"),
 ]
 
 KNOWN_GOOD = [
@@ -133,6 +144,27 @@ KNOWN_GOOD = [
     ("FY 2027 (October 1, 2026 - September 30, 2027)", "2026-10-01"),
     ("October 1, 2026, the standard deduction is $209.", "2026-10-01"),
     ("Coverage may not start prior to January 1, 2014.", "2014-01-01"),
+    # A change or a negation that is not next to the start word.
+    ("The revised income standards are effective October 1, 2026.", "2026-10-01"),
+    (
+        "Households that do not report are certified effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "Replacing the prior table, the new table is effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    # A month abbreviation and "i.e." end no clause; a list of days shares its word.
+    (
+        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, "
+        "2026, by the COLA.",
+        "2025-10-01",
+    ),
+    (
+        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, "
+        "2026, by the COLA.",
+        "2026-10-01",
+    ),
     # A stamp and a start form for the same day: the form counts.
     ("Revised 10/01/2025\n\nThe limits are effective October 1, 2025.", "2025-10-01"),
 ]
@@ -142,6 +174,20 @@ KNOWN_GOOD = [
 @pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
 def test_a_bare_stamp_is_no_printed_start(text, start, path):
     assert basis(text, start, path) is None
+    # Each case is new: main reads it as a printed start.
+    day = date.fromisoformat(start)
+    reader = {"prefixes": (), "manual": path == MANUAL}
+    assert sde._prints_start(text, day, **reader)
+    assert not sde._prints_start(text, day, forms=True, **reader)
+
+
+@pytest.mark.parametrize(("text", "start"), REGRESSION_GUARDS)
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
+def test_a_stamp_refused_on_main_stays_refused(text, start, path):
+    assert basis(text, start, path) is None
+    day = date.fromisoformat(start)
+    reader = {"prefixes": (), "manual": path == MANUAL}
+    assert not sde._prints_start(text, day, **reader)
 
 
 @pytest.mark.parametrize(("text", "start"), KNOWN_GOOD)
@@ -173,6 +219,25 @@ def test_the_iowa_revision_stamp_is_in_no_start_form():
 @pytest.mark.parametrize("path", [STATUTE, REGULATION])
 def test_statutes_and_regulations_keep_the_rule_of_main(text, start, path):
     assert basis(text, start, path) == "printed"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Maximum Monthly Income - E\ufb00ective October 1, 2025",
+        "IM-54 E\ufb00ective October 1, 2025",
+    ],
+)
+@pytest.mark.parametrize("path", [STATUTE, REGULATION])
+def test_statutes_and_regulations_read_a_ligature_as_on_main(text, path):
+    # Only a manual, policy or guidance unit folds the text: elsewhere the stored
+    # ligature is no "effective", and the line stays a bare title line.
+    assert basis(text, "2025-10-01", path) is None
+    day = date(2025, 10, 1)
+    assert not sde._prints_start(text, day, prefixes=(), manual=False)
+    assert sde._prints_start(
+        unicodedata.normalize("NFKC", text), day, prefixes=(), manual=False
+    )
 
 
 def test_other_bases_still_hold_without_a_printed_start():
@@ -220,5 +285,14 @@ def test_the_count_reads_only_the_release_files(tmp_path):
     assert result["printed_starts_with_forms"] == 2
     [group] = result["removed_places_by_front"]
     assert group["front"] == "revised" and group["places"] == 1
+    # A citation without a class counts under none.
+    rows.append({"citation_path": "bare", "body": "Effective July 1, 2024."})
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    content["artifacts"][0]["sha256"] = sha
+    release.write_text(json.dumps({"content_sha256": digest, "content": content}))
+    result = report(tmp_path, name, digest, examples=2, workers=1)
+    assert result["distinct_rows_with_text"] == 3
+    assert result["by_class"]["none"]["rows"] == 1
     path.write_text("changed\n", "utf-8")
     assert report(tmp_path, name, digest, examples=2, workers=1)["file_problems"]

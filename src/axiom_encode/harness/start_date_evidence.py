@@ -2393,21 +2393,37 @@ _START_AFTER = re.compile(
     r"\b(?:beginning|starting|commencing|on\s+(?:and|or))\s+after\s+(?:the\s+)?\Z",
     re.IGNORECASE,
 )
-# A negation or an older rule in the clause in front of the start word: "no longer
-# effective", "the prior effective date", "supersedes ... effective".
-# A change of the text in front of the start word dates the change, not a rule: the
-# log of a page ("This section has been updated effective October 1, 2026, to
-# reflect ...", "Updated to show waivers in effect as of October 1, 2025", "Page
-# revised September 1, 2024, effective October 1, 2024").
-_CLAUSE_NEGATION = re.compile(
-    r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|supersed\w*|replac\w*"
-    r"|repeal\w*|rescind\w*|updated|revised|changed)\b",
+# An older document anywhere in the clause in front of the start word: "Supersedes
+# Chapter 7 of the Manual, Effective", "[Repealed] Effective".
+_CLAUSE_OLDER_DOCUMENT = re.compile(
+    r"\b(?:supersed\w*|repeal\w*|rescind\w*)\b", re.IGNORECASE
+)
+# A negation, an older rule or a change of the page in the two words directly in
+# front of the start word: "no longer effective", "Prior Effective Date", "has been
+# updated effective". Farther away it belongs to something else: "The revised
+# income standards are effective", "Households that do not report are certified
+# effective".
+_NEGATION_NEXT_TO_START = re.compile(
+    r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|replac\w*|updated"
+    r"|revised|changed)\b\W*(?:\w+\W*)?\Z",
     re.IGNORECASE,
 )
+# A clause that opens with a change of the page: the log of the page ("Updated to
+# show waivers in effect as of October 1, 2025").
+_CHANGE_LOG_CLAUSE = re.compile(r"\A\W*(?:updated|revised|changed)\b", re.IGNORECASE)
 # The end of a clause on folded text: a blank line, ";", "!", "?", or a full stop
-# that ends no abbreviation ("eff.", "Rev.", "No.", "U.S.", "P.L.").
-_CLAUSE_END = re.compile(
-    r"\n|[;!?](?=\s)|(?<![Ee]ff)(?<![Rr]ev)(?<![Nn]o)(?<![A-Z])\.(?=\s)"
+# behind whitespace. Not the full stop of an abbreviation: a single letter ("i.e.",
+# "U.S.", "P.L."), a word in capitals, a month ("Oct."), "eff.", "Rev." or "No.".
+_CLAUSE_END = re.compile(r"\n|[;!?](?=\s)|\.(?=\s)")
+_ABBREVIATION = re.compile(
+    r"(?:\b[A-Za-z]|[A-Z]+|\b(?i:eff|rev|no|jan|feb|mar|apr|jun|jul|aug|sept?"
+    r"|oct|nov|dec|etc|vs))\Z"
+)
+# Only joining words between two days of one list: "beginning Oct. 1, 2025 and
+# again on Oct. 1, 2026".
+_DAY_LIST_JOIN = re.compile(
+    r"\s*,?\s*(?:(?:and|or)\s+)?(?:again\s+)?(?:(?:on|in)\s+)?(?:the\s+)?\Z",
+    re.IGNORECASE,
 )
 # A sentence of a rule that opens with the day, also behind "On", "Beginning",
 # "Starting", "Commencing", "As of" or "Effective" (form 5): "On 10/28/98, P.L.
@@ -2422,13 +2438,20 @@ _WORD_BEHIND_DAY = re.compile(r",\s*[A-Za-z(]")
 # cells: no sentence and no other date head between the head and the day, and
 # directly in front of the day a cell border, an amount or the head itself.
 _EFFECTIVE_DATE_HEAD = re.compile(r"\beffective\s+dates?\b", re.IGNORECASE)
-_OLDER_HEAD = re.compile(r"\b(?:prior|previous|former|old)\s*\Z", re.IGNORECASE)
+_OLDER_HEAD = re.compile(
+    r"\b(?:prior|previous|former|old|supersed\w*|repeal\w*|rescind\w*)\W*\Z",
+    re.IGNORECASE,
+)
 _OTHER_DATE_HEAD = re.compile(
     r"\b(?:revis\w+|rev\.|updated|issued?|release|review)\b", re.IGNORECASE
 )
 _SENTENCE_BETWEEN = re.compile(r"[a-z]{2}[.!?](?:\s|\Z)")
+# In front of the cell: a cell border, a dollar amount, a percentage, another day
+# or the head itself. A bare number can be the number of a section.
 _CELL_FRONT = re.compile(
-    r"(?:\A|\n|\||\$?\d[\d,.]*%?|\bdates?)[ \t|]*\Z", re.IGNORECASE
+    r"(?:(?:\||\$\s?\d[\d,.]*|\d[\d,.]*\s?%|\d{1,2}/\d{1,2}/\d{2,4})[ \t|]*"
+    r"|\beffective\s+dates?\s*[:|]?\s*)\Z",
+    re.IGNORECASE,
 )
 _TABLE_WINDOW = 2000
 
@@ -2457,6 +2480,28 @@ def _in_effective_date_column(text: str, place: int) -> bool:
         and not _OTHER_DATE_HEAD.search(between)
         and bool(_CELL_FRONT.search(front))
     )
+
+
+def _clause_in_front(before: str) -> str:
+    """The clause of ``before`` that runs up to the day, for a start word (form 1).
+
+    It begins behind the last clause end that is no abbreviation, and behind the
+    last earlier day, unless only joining words stand between that day and this
+    one: then the clause in front of the list counts.
+    """
+
+    start = 0
+    for end in _CLAUSE_END.finditer(before):
+        if end[0] != "." or not _ABBREVIATION.search(before[: end.start()]):
+            start = end.end()
+    clause = before[start:]
+    while earlier := list(_DATE_ON_LINE.finditer(clause)):
+        # A start word in front of another day belongs to that day.
+        tail = clause[earlier[-1].end() :]
+        if not _DAY_LIST_JOIN.fullmatch(tail):
+            return tail
+        clause = clause[: earlier[-1].start()]
+    return clause
 
 
 def _in_start_form(text: str, place: int) -> bool:
@@ -2489,14 +2534,16 @@ def _in_start_form(text: str, place: int) -> bool:
         return True
     front = _FRONT_OF_DAY.search(before)
     if front is None or front.lastgroup not in {"end", "after"}:
-        clause = _CLAUSE_END.split(before)[-1]
-        earlier = list(_DATE_ON_LINE.finditer(clause))
-        if earlier:
-            # A start word in front of another date belongs to that date.
-            clause = clause[earlier[-1].end() :]
-        phrase = _START_PHRASE.search(clause)
-        if phrase and not _CLAUSE_NEGATION.search(clause[: phrase.start()]):
-            return True
+        clause = _clause_in_front(before)
+        phrases = list(_START_PHRASE.finditer(clause))
+        if phrases:
+            lead = clause[: phrases[-1].start()]
+            if not (
+                _CLAUSE_OLDER_DOCUMENT.search(lead)
+                or _NEGATION_NEXT_TO_START.search(lead)
+                or _CHANGE_LOG_CLAUSE.search(clause)
+            ):
+                return True
     day = _DATE_ON_LINE.match(text, place)
     return (
         bool(day and _PERIOD_GOES_ON.match(text, day.end()))
@@ -2690,8 +2737,7 @@ def _is_title_line(text: str, place: int) -> bool:
         # A full stop ends a sentence.
         and not re.search(r"\w|\.", tail)
         and all(_is_title(title.split()) for title in titles)
-        # Folded: "E\ufb00ective" is "Effective" (the stored text of North Carolina).
-        and not _SAYS_WHAT_THE_DATE_IS.search(unicodedata.normalize("NFKC", line))
+        and not _SAYS_WHAT_THE_DATE_IS.search(line)
         and (
             above.endswith(".")
             or not _HEAD_SAYS_WHAT_THE_DATE_IS.search(above[-_TITLE_LINE_LENGTH:])
@@ -2723,9 +2769,7 @@ def _is_notice_day(text: str, place: int) -> bool:
     # The last word of the sentence in front says nothing of the date: "The policy is
     # effective. Change #02-2024 October 01, 2024".
     ends = word.endswith(".") and word.lower() not in {"r.", "rev.", "eff."}
-    return ends or not _SAYS_WHAT_THE_DATE_IS.search(
-        unicodedata.normalize("NFKC", word)
-    )
+    return ends or not _SAYS_WHAT_THE_DATE_IS.search(word)
 
 
 def _says_nothing_of_the_date(text: str, place: int) -> bool:
@@ -5121,6 +5165,11 @@ def _prints_start(
     (:func:`_in_start_form`).
     """
 
+    if forms:
+        # Folded for the words of a form and of the title line: "E\ufb00ective" is
+        # "Effective" (the stored text of North Carolina). Other classes read the
+        # text as stored.
+        text = unicodedata.normalize("NFKC", text)
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
     places = list(_printed_date_starts(text, value))
     return (

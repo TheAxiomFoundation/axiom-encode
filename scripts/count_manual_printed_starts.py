@@ -130,7 +130,8 @@ def count_file(item: tuple[str, str, str]) -> dict[str, Any]:
     for row in _rows(path):
         citation = str(row.get("citation_path"))
         digest = hashlib.sha256(f"{citation}\0{row['body']}".encode()).hexdigest()
-        rows.append((digest, citation.split("/")[1], *row_changes(row)))
+        klass = sde.citation_document_class(citation) or "none"
+        rows.append((digest, klass, *row_changes(row)))
     return {"file": relative, "rows": rows}
 
 
