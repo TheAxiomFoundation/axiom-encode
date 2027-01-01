@@ -2376,138 +2376,34 @@ _STAMP_LABEL_IN_FRONT = re.compile(
     r"(?:\s+(?:on|as\s+of|in))?\s*[.:,]?\s*\Z",
     re.IGNORECASE,
 )
-# A start word of the same clause (form 1): "effective", "eff.", "operative", "takes
-# effect", "in effect", "in force", "beginning", "starting", "commencing", "as of",
-# "on and after", "on or after", "(on|equal to) or later than", "for months
-# beginning". On folded text, with compatibility forms ("E\ufb00ective") folded.
-_START_PHRASE = re.compile(
-    # Not glued to a word in front by a hyphen: "in\u00adeffective", "non-effective".
-    # A dash (U+2012 to U+2015) in front is a head: "Rates\u2014Effective".
-    r"(?<![\w\u00ad\u2010\u2011-])(?:effective|eff\.|operative|(?P<verb>takes?\s+effect"
-    r"|took\s+effect|(?:goes|go|went|came|comes?)\s+into\s+(?:effect|force))|in\s+effect"
-    r"|into\s+effect|in\s+force|into\s+force|into\s+operation|beginning|starting"
-    r"|commencing|as\s+of|on\s+(?:and|or)\s+after|(?:on|equal\s+to)\s+or\s+later\s+than)"
-    r"(?!\w)",
+# The start forms are a narrow, closed list of labels and headings (#2941). A start
+# word inside a sentence ("the rates are effective October 1, 2026") is no form:
+# on the development set such words named reference days, examples, eras and
+# replaced days too often.
+#
+# (a) An "Effective" label directly in front of the day: "Effective Date:
+# 10/01/2026", "Effective: 7/1/2024", "(Eff. 10/01/24)", "Monthly Deductions
+# Effective October 1, 2026". A lowercase "effective" counts only with "date" or
+# a colon.
+_EFFECTIVE_LABEL_IN_FRONT = re.compile(
+    r"(?:\b(?i:effective\s+dates?(?:\s*\(s\))?\s*:?|effective\s*:|eff\.)"
+    r"|\b(?:Effective|EFFECTIVE)(?:\s+(?i:on))?)\s*\Z"
+)
+# (b) "effective <day>" at the start of a line: "Effective October 1, 2026, the
+# standard deduction is ...", "(a) effective July 1, 2024".
+_EFFECTIVE_OPENS_LINE = re.compile(
+    r"\A[\s*\u2022\-]*(?:\(?\w{1,3}[.)]\s+)?effective\s+(?:on\s+)?\Z", re.IGNORECASE
+)
+# (d) A start word directly behind a dash: "Maximum Monthly Income \u2014 Effective
+# October 1, 2025", "Rates\u2013Effective". Not a hyphen: "non-effective".
+_START_BEHIND_DASH = re.compile(
+    r"[\u2012-\u2015]\s*(?:effective|eff\.|beginning|starting|commencing)"
+    r"\s+(?:on\s+)?\Z",
     re.IGNORECASE,
 )
-# Form 1 is positive in its shape: the start word stands directly in front of the
-# day (only "on", "with", "from", "in", "the month of" or a colon between) and heads
-# the clause of the rule. It heads it where the clause opens with it, behind a
-# dash, a colon, a bracket, a comma or a list mark ("Income - Effective", "(a)
-# Effective", "$500, beginning"), behind a form of "be", "apply" or "effective"
-# ("are effective", "is in effect", "effective as of"), behind the verb of a
-# history note ("Amended effective", "Adopted effective"), where it is written as a
-# label with a capital ("Monthly Deductions Effective", "AS OF"), where a colon
-# behind the day makes the clause a heading ("Payment levels effective January 1,
-# 2018:"), or where another
-# start word heads the same clause ("Effective with periods beginning"). A verb
-# that says the rule starts ("takes effect", "went into effect") needs no head.
-# So a start word inside a description is none: "coverage effective 10/6/16",
-# "the income level as of", "AFDC program in effect on", "born on or after".
-_PHRASE_TO_DAY = re.compile(
-    r"\s*(?:dates?\b)?\s*[:,]?\s*(?:(?:on|with|from|in)\s+"
-    r"|with\s+[a-z]+(?:\s+[a-z]+)?\s+(?:on|of|in)\s+)?"
-    r"(?:the\s+(?:month\s+of\s+)?)?\Z",
-    re.IGNORECASE,
-)
-_HEADS_CLAUSE = re.compile(
-    r"(?:\A|[-\u2013\u2014:(\[,]|\(\w{1,4}\))\s*(?:(?:and|or|but)\s+)?\Z"
-    r"|\b(?i:is|are|was|were|be|been|becomes?|became|remains?|applies|apply"
-    r"|amended|adopted|enacted|added|effective|eff\.)\s+\Z"
-)
-# New positive shapes for a start beside a day (#2941), each with the words on both
-# sides: "the implementation date of June 1, 2012", "Effective date for Amendment 1
-# is January 5, 1999", "the program began July 1, 2008", "paid by the agency since
-# 7-1-92", "effective 6/15/84 and later". "Retroactively to", "back to" and "from
-# <day> forward" count only behind an approval, an eligibility or a coverage
-# ("approved back to 12/1/2001", "coverage from July 1, 2024 forward").
-_LABELLED_START_IN_FRONT = re.compile(
-    r"\b(?:implementation|effective)\s+dates?(?:\s*\(s\))?"
-    r"(?:\s+for\s+[^.;:\n]{1,60}?)?\s+(?:is|was|will\s+be|of)\s+(?:the\s+)?\Z"
-    r"|\bpaid(?:\s+by\s+(?:the\s+)?\w+(?:\s+\w+)?)?\s+since\s+\Z"
-    r"|\beffective\s+since\s+\Z"
-    r"|\bimplementation\s+date\s*:\s*\Z"
-    r"|\bprogram\s+(?:began|begins|started|starts)\s+(?:on\s+)?\Z",
-    re.IGNORECASE,
-)
-_GRANT_WORD = (
-    r"\b(?:approv(?:ed|al)|eligib(?:le|ility)|covered|coverage|benefits?"
-    r"|dates?\s+of\s+service)\b[^.;:\n]{0,40}?"
-)
-_GRANTED_BACK_TO = re.compile(
-    _GRANT_WORD + r"\b(?:retroactive(?:ly)?|back)\s+to\s+(?:the\s+)?\Z",
-    re.IGNORECASE,
-)
-_FROM_DAY_FORWARD = re.compile(_GRANT_WORD + r"\bfrom\s+\Z", re.IGNORECASE)
-_FORWARD_BEHIND_DAY = re.compile(r"\s+(?:forward|onward)\b", re.IGNORECASE)
-_LATER_BEHIND_DAY = re.compile(r"\s+and\s+(?:later|after)\b", re.IGNORECASE)
-_PAID_IN_FRONT = re.compile(r"\b(?:paid|effective)\s+\Z", re.IGNORECASE)
-# Behind the day of a labelled start, a word in the same clause that takes the start
-# back: "the program began July 1, 2008 as a pilot and ended ...", "The original
-# implementation date of June 1, 2012 was delayed".
-_PROGRAM_BEGAN = re.compile(r"\bprogram\s+\w+\s+(?:on\s+)?\Z", re.IGNORECASE)
-_PROGRAM_ENDS_BEHIND = re.compile(
-    r"[^.;\n]*?\b(?:ended|until|through)\b", re.IGNORECASE
-)
-_IMPLEMENTATION_OF = re.compile(r"\bimplementation\s+dates?\s+of\s+(?:the\s+)?\Z", re.I)
-_START_PUT_OFF_BEHIND = re.compile(
-    r",?\s+(?:was|were|is|has\s+been|had\s+been)\s+(?:delayed|postponed)\b",
-    re.IGNORECASE,
-)
-# A noun phrase that opens its line or sentence, then a start word (form 1): "Rates
-# effective August 1, 2026", "Income limits effective October 1, 2026", "Limits
-# beginning July 1, 2024". The phrase has at most three words and no verb: no form
-# of "be", "have", "do" or a modal, no word that ends in "-ed", and no subject
-# pronoun. Also "effective" or "on or after" behind what a rule applies to or
-# covers: "The COLA applies to allotments effective", "It covers services on or
-# after". Both count only where the day ends the clause (:data:`_DAY_ENDS_CLAUSE`),
-# so a verb behind the day makes prose of them ("Her coverage effective 10/6/16
-# ended").
-_NOUN_PHRASE_HEAD = re.compile(
-    r"\A\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s+\Z"
-)
-_NOT_A_NOUN = re.compile(
-    r"\b(?i:is|are|was|were|be|been|being|has|have|had|do|does|did|will|would"
-    r"|shall|should|may|might|can|could|must|it|he|she|they|we|you|i|\w+ed)\b"
-)
-_NOUN_PHRASE_START = re.compile(
-    r"\A(?:effective|beginning|starting|commencing)\Z", re.IGNORECASE
-)
-# A value noun phrase that opens its clause, then a start word and the day, inside a
-# clause: "Standard Deduction amounts as of 10/1/2026 are $209", "Income limits
-# effective October 1, 2026 are shown below". The phrase has at most three words,
-# no verb, ends in a noun of an amount, and opens with no possessive or older rule
-# (:data:`_OWNED_OR_OLDER_LEAD`). Behind the day the clause ends, or a colon
-# follows, or "is", "are" or "will be" with an amount, a percent, a number that
-# ends the clause, a colon, "shown below", "listed below" or "as follows".
-_VALUE_NOUN_LAST = re.compile(
-    r"\b(?i:amounts?|standards?|rates?|limits?|allotments?|deductions?|incomes?"
-    r"|allowances?|levels?|thresholds?)\s+\Z"
-)
-_VALUE_START = re.compile(
-    r"\A(?:effective|as\s+of|beginning|starting|commencing)\Z", re.IGNORECASE
-)
-_VALUE_BEHIND_DAY = re.compile(
-    r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z)"
-    r"|,?\s*(?:is|are|will\s+be)\s*(?::|\$\s?\d|\d[\d,.]*\s?%"
-    # A bare number only where the clause ends behind it: "are 209.", "are 3,000".
-    r"|\d[\d,]*(?:\.\d+)?(?=[ \t]*(?:\Z|\n|[.;](?=\s|\Z)))"
-    r"|(?:shown|listed)\s+below\b|as\s+follows\b))",
-    re.IGNORECASE,
-)
-# A lead that opens with a possessive or an older rule names a value of one case or
-# of the past: "His income as of June 1, 1997", "Old limits effective 1/1/2010".
-_OWNED_OR_OLDER_LEAD = re.compile(
-    r"\A\s*(?i:his|her|their|its|old|prior|former|previous|example)\b"
-)
-_DAY_ENDS_CLAUSE = re.compile(r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z))")
-_APPLIES_TO_IN_FRONT = re.compile(
-    r"\b(?:appl(?:y|ies)\s+to|covers?)\s+[^.;:,\n]{1,40}?\s+\Z", re.IGNORECASE
-)
-# "For months beginning after September 30, 2008": the period opens behind the day.
-_START_AFTER = re.compile(
-    r"\b(?:beginning|starting|commencing|on\s+(?:and|or))\s+after\s+(?:the\s+)?\Z",
-    re.IGNORECASE,
+# (e) "Implementation Date: <day>".
+_IMPLEMENTATION_DATE_LABEL = re.compile(
+    r"\bimplementation\s+date\s*:\s*\Z", re.IGNORECASE
 )
 # An older document anywhere in the clause in front of the start word: "Supersedes
 # Chapter 7 of the Manual, Effective", "[Repealed] Effective".
@@ -2516,212 +2412,42 @@ _CLAUSE_OLDER_DOCUMENT = re.compile(
 )
 # A negation, an older rule or a change of the page in the two words directly in
 # front of the start word: "no longer effective", "Prior Effective Date", "has been
-# updated effective". Farther away it belongs to something else: "The revised
-# income standards are effective", "Households that do not report are certified
-# effective".
+# updated effective".
 _NEGATION_NEXT_TO_START = re.compile(
     r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|replac\w*|updated"
     r"|revised|changed)\b\W*(?:\w+\W*)?\Z",
     re.IGNORECASE,
 )
 # A clause that opens with a change of the page: the log of the page ("Updated to
-# show waivers in effect as of October 1, 2025").
+# show the limits Effective October 1, 2025").
 _CHANGE_LOG_CLAUSE = re.compile(r"\A\W*(?:updated|revised|changed)\b", re.IGNORECASE)
-# The end of a clause on folded text: a blank line, ";", "!", "?", or a full stop
-# behind whitespace. Not the full stop of an abbreviation: a single letter ("i.e.",
-# "U.S.", "P.L."), a word in capitals, a month ("Oct."), "eff.", "Rev." or "No.".
 _CLAUSE_END = re.compile(r"\n|[;!?](?=\s)|\.(?=\s)")
-_ABBREVIATION = re.compile(
-    r"(?:\b[A-Za-z]|[A-Z]+|\b(?i:eff|rev|no|jan|feb|mar|apr|jun|jul|aug|sept?"
-    r"|oct|nov|dec|etc|vs))\Z"
-)
-# Only joining words between two days of one list: "beginning Oct. 1, 2025 and
-# again on Oct. 1, 2026".
-_DAY_LIST_JOIN = re.compile(
-    r"\s*,?\s*(?:and|or)\s+(?:again\s+)?(?:(?:on|in)\s+)?(?:the\s+)?\Z",
-    re.IGNORECASE,
-)
-# The head of a table column that says the cells below are effective dates (form 3):
-# "Effective Date" above "... $208 10/01/11" (the Nebraska deduction tables). Only
-# cells: no sentence and no other date head between the head and the day, and
-# directly in front of the day a cell border, an amount or the head itself.
-_EFFECTIVE_DATE_HEAD = re.compile(r"\beffective\s+dates?\b", re.IGNORECASE)
-_OLDER_HEAD = re.compile(
-    r"\b(?:prior|previous|former|old|supersed\w*|repeal\w*|rescind\w*)\W*\Z",
-    re.IGNORECASE,
-)
-_OTHER_DATE_HEAD = re.compile(
-    r"\b(?:revis\w+|rev\.|updated|issued?|release|review)\b", re.IGNORECASE
-)
-_SENTENCE_BETWEEN = re.compile(r"[a-z]{2}[.!?](?:\s|\Z)")
-# In front of the cell: a cell border, a dollar amount, a percentage, another day
-# or the head itself. A bare number can be the number of a section.
-_CELL_FRONT = re.compile(
-    r"(?:(?:\||\$\s?\d[\d,.]*|\d[\d,.]*\s?%|\d{1,2}/\d{1,2}/\d{2,4})[ \t|]*"
-    r"|\beffective\s+dates?\s*[:|]?\s*)\Z",
-    re.IGNORECASE,
-)
-_TABLE_WINDOW = 2000
 
 
-# Form 2, "effective date" behind the day, only where the day is no cell of another
-# date label: no "<word> Date" label or "Approved" directly in front of the day
-# ("Approval Date 05/03/2024 Effective Date 7/1/2024"), and no day or "N/A" behind
-# the label, which then heads its own cell.
-_DATE_LABEL_IN_FRONT = re.compile(
-    r"\b(?:[A-Za-z]+\s+date|approved)\s*:?\s*\Z", re.IGNORECASE
-)
-_LABEL_HEADS_A_CELL = re.compile(
-    r"\s*:?\s*(?:\d|[A-Z][a-z]{2,8}\.?\s+\d|N\s*/\s*A\b)", re.IGNORECASE
-)
-# Form 4, a period, only as the subject or the heading of a rule: the period opens
-# its line or clause, stands in a title line in capitals, or behind "for",
-# "during", "from", "of" or "in" ("for the period October 1, 2026 through ...",
-# "FY 2027 (October 1, 2026 - September 30, 2027)"). Not inside brackets behind a
-# name ("Vietnam era (Aug. 5, 1964 - May 7, 1975)"), nor behind a verb ("served July
-# 1, 2022 through ...", "your base period is October 1, 2019 to ...").
-_PERIOD_HEAD = re.compile(
-    r"(?:\A|\n|[.;:]\s|\bFY\s?\d{2,4}\s*\(|\b(?i:for|during|from|of|in)\s+(?:the\s+)?)\s*\Z"
-)
-_PAGE_N_OF_N = re.compile(r"\A\s*Page\s+\d+\s+of\s+\d+\s+")
-_TITLE_LINE_IN_CAPITALS = re.compile(r"(?:\A|\n)[^a-z\n]*[A-Z]{3}[^a-z\n]*\Z")
+def _start_word_refused(before: str, word_start: int) -> bool:
+    """Whether the words in front of a start word at ``word_start`` refuse it."""
 
-
-def _opens_stated_period(text: str, place: int, before: str, cut: bool) -> bool:
-    """Whether the day at ``place`` opens a period that heads a rule (form 4)."""
-
-    day = _DATE_ON_LINE.match(text, place)
-    if day is None or not _PERIOD_GOES_ON.match(text, day.end()):
-        return False
-    line = text[text.rfind("\n", 0, place) + 1 : place]
-    # A title behind the page number on the same line: "Page 3 of 7 SNAP INCOME
-    # ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH ...".
-    line = _PAGE_N_OF_N.sub("", line, count=1)
+    lead = before[:word_start]
+    ends = [end.end() for end in _CLAUSE_END.finditer(lead)]
+    clause = lead[ends[-1] if ends else 0 :]
     return bool(
-        _PERIOD_HEAD.search(("x" if cut else "") + before)
-        or _TITLE_LINE_IN_CAPITALS.search("\n" + line)
-    )
-
-
-def _effective_date_behind(text: str, place: int, before: str) -> bool:
-    """Whether "effective date" behind the day at ``place`` dates it (form 2)."""
-
-    behind = _EFFECTIVE_DATE_BEHIND.match(text, place)
-    return (
-        behind is not None
-        and not _DATE_LABEL_IN_FRONT.search(before)
-        and not _LABEL_HEADS_A_CELL.match(text, behind.end())
-    )
-
-
-def _start_word_heads_the_day(
-    clause: str,
-    *,
-    heading: bool = False,
-    ends_clause: bool = False,
-    value_behind: bool = False,
-) -> bool:
-    """Whether a start word directly in front of the day heads its clause (form 1).
-
-    ``heading``: a colon follows the day, so the clause is the heading of what
-    follows ("Payment levels effective January 1, 2018: ..."). ``ends_clause``: the
-    day ends its clause, for the noun-phrase and applies-to shapes.
-    ``value_behind``: the clause ends or a form of "be" or "apply" follows the
-    day, for the value-noun shape.
-    """
-
-    phrases = list(_START_PHRASE.finditer(clause))
-    if not phrases or not _PHRASE_TO_DAY.fullmatch(clause[phrases[-1].end() :]):
-        return False
-    last = phrases[-1]
-    lead = clause[: last.start()]
-    if (
-        _CLAUSE_OLDER_DOCUMENT.search(lead)
+        _CLAUSE_OLDER_DOCUMENT.search(clause)
         or _NEGATION_NEXT_TO_START.search(lead)
         or _CHANGE_LOG_CLAUSE.search(clause)
-    ):
-        return False
-    return bool(
-        heading
-        or last["verb"]
-        or last[0][0].isupper()
-        or any(_HEADS_CLAUSE.search(clause[: p.start()]) for p in phrases)
-        or (
-            ends_clause
-            and _NOUN_PHRASE_START.match(last[0])
-            and _NOUN_PHRASE_HEAD.match(lead)
-            and not _NOT_A_NOUN.search(lead)
-            and not _OWNED_OR_OLDER_LEAD.match(lead)
-        )
-        or (
-            value_behind
-            and _VALUE_START.match(last[0])
-            and _NOUN_PHRASE_HEAD.match(lead)
-            and _VALUE_NOUN_LAST.search(lead)
-            and not _NOT_A_NOUN.search(lead)
-            and not _OWNED_OR_OLDER_LEAD.match(lead)
-        )
-        or (
-            ends_clause
-            and last[0].lower() == "effective"
-            and _APPLIES_TO_IN_FRONT.search(lead)
-        )
     )
 
 
-def _in_effective_date_column(text: str, place: int) -> bool:
-    """Whether the day at ``place`` is a cell under an "Effective Date" head."""
+def _start_form(text: str, place: int) -> str | None:
+    """The start form in which the day printed at ``place`` stands, if any (#2941).
 
-    front = unicodedata.normalize("NFKC", text[max(0, place - _TABLE_WINDOW) : place])
-    heads = list(_EFFECTIVE_DATE_HEAD.finditer(front))
-    if not heads or _OLDER_HEAD.search(front[: heads[-1].start()]):
-        return False
-    between = front[heads[-1].end() :]
-    return (
-        not _SENTENCE_BETWEEN.search(between)
-        and not _OTHER_DATE_HEAD.search(between)
-        and bool(_CELL_FRONT.search(front))
-    )
-
-
-def _clause_in_front(before: str) -> str:
-    """The clause of ``before`` that runs up to the day, for a start word (form 1).
-
-    It begins behind the last clause end that is no abbreviation, and behind the
-    last earlier day, unless only joining words stand between that day and this
-    one: then the clause in front of the list counts.
-    """
-
-    start = 0
-    for end in _CLAUSE_END.finditer(before):
-        if end[0] != "." or not _ABBREVIATION.search(before[: end.start()]):
-            start = end.end()
-    clause = before[start:]
-    while earlier := list(_DATE_ON_LINE.finditer(clause)):
-        # A start word in front of another day belongs to that day.
-        tail = clause[earlier[-1].end() :]
-        if not _DAY_LIST_JOIN.fullmatch(tail):
-            return tail
-        clause = clause[: earlier[-1].start()]
-    return clause
-
-
-def _in_start_form(text: str, place: int) -> bool:
-    """Whether the day printed at ``place`` stands in a start form (#2941).
-
-    The closed list, for a manual, policy or guidance unit, each a positive shape:
-    (1) a start word directly in front of the day that heads its clause
-    (:func:`_start_word_heads_the_day`), also "not ... before" the day and a
-    heading "for ... beginning after" / "on or after" it; (2) "effective date"
-    behind the day, where the day is no cell of another date label; (3) an
-    "Effective (Date)" label in front of the day, also as the head of a table
-    column whose cell holds the day; (4) the day opens a period that heads a rule
-    (:func:`_opens_stated_period`); (5) a labelled start ("implementation date of",
-    "effective date for ... is", "paid by ... since", "program began"), "paid <day>
-    and later", and behind an approval, an eligibility or a coverage
-    "retroactively to", "back to" and "from <day> forward". A stamp
-    label directly in front ("Revised", "Rev.", "Updated", "Reissued", "Issued",
-    "Issue date") makes no form. Any other place makes none.
+    The closed list, for a manual, policy or guidance unit: ``"label"`` (a), an
+    "Effective (Date)" label directly in front of the day; ``"line"`` (b),
+    "effective" at the start of the line; ``"dash"`` (d), a start word directly
+    behind a dash; ``"implementation"`` (e), "Implementation Date:". A title that
+    states a period (c) and the other forms of earlier heads kept too many
+    reference days on the development set and are no form. A stamp label
+    directly in front ("Revised", "Rev.", "Updated", "Reissued", "Issued", "Issue
+    date") makes no form. Any other place makes none.
     """
 
     start = max(0, place - _LABEL_WINDOW)
@@ -2735,67 +2461,28 @@ def _in_start_form(text: str, place: int) -> bool:
         # The window can cut a word in two. What is left of it says nothing.
         before = re.sub(r"\A\w+", "", before)
     if _STAMP_LABEL_IN_FRONT.search(before):
-        return False
-    day = _DATE_ON_LINE.match(text, place)
-    if _NOT_BEFORE_DAY.search(before) or _effective_date_behind(text, place, before):
-        return True
-    if (
-        _LABELLED_START_IN_FRONT.search(before) or _GRANTED_BACK_TO.search(before)
-    ) and not (
-        day is not None
-        and (
-            (
-                _PROGRAM_BEGAN.search(before)
-                and _PROGRAM_ENDS_BEHIND.match(text, day.end())
-            )
-            or (
-                _IMPLEMENTATION_OF.search(before)
-                and _START_PUT_OFF_BEHIND.match(text, day.end())
-            )
-        )
+        return None
+    line = unicodedata.normalize(
+        "NFKC", text[text.rfind("\n", 0, place) + 1 : place]
+    ).replace("\u019f", "ti")
+    if _EFFECTIVE_OPENS_LINE.match(line):
+        return "line"
+    for form, shape in (
+        ("dash", _START_BEHIND_DASH),
+        ("label", _EFFECTIVE_LABEL_IN_FRONT),
     ):
-        return True
-    if day is not None and (
-        (
-            _FROM_DAY_FORWARD.search(before)
-            and _FORWARD_BEHIND_DAY.match(text, day.end())
-        )
-        or (_PAID_IN_FRONT.search(before) and _LATER_BEHIND_DAY.match(text, day.end()))
-    ):
-        return True
-    front = _FRONT_OF_DAY.search(before)
-    if front is None or front.lastgroup not in {"end", "after"}:
-        heading = day is not None and text[day.end() : day.end() + 1] == ":"
-        ends_clause = day is not None and bool(_DAY_ENDS_CLAUSE.match(text, day.end()))
-        value_behind = day is not None and bool(
-            _VALUE_BEHIND_DAY.match(text, day.end())
-        )
-        if _start_word_heads_the_day(
-            _clause_in_front(before),
-            heading=heading,
-            ends_clause=ends_clause,
-            value_behind=value_behind,
-        ):
-            return True
-    after = _START_AFTER.search(before)
-    lead = after and _clause_in_front(before[: after.start()])
-    if after and not (
-        _HEADS_CLAUSE.search(lead)
-        or (
-            _APPLIES_TO_IN_FRONT.search(lead)
-            and re.search(r"\bon\s+(?:and|or)\s+after\s+\Z", before, re.I)
-            and day is not None
-            and _DAY_ENDS_CLAUSE.match(text, day.end())
-        )
-    ):
-        # "For months beginning after September 30, 2008": the period opens behind
-        # the day, and "for" heads it.
-        after = re.search(r"\bfor\s+(?:\w+\s+){0,3}\Z", before[: after.start()], re.I)
-    return (
-        bool(after)
-        or _opens_stated_period(text, place, before, bool(start))
-        or _in_effective_date_column(text, place)
-    )
+        found = shape.search(before)
+        if found and not _start_word_refused(before, found.start()):
+            return form
+    if _IMPLEMENTATION_DATE_LABEL.search(before):
+        return "implementation"
+    return None
+
+
+def _in_start_form(text: str, place: int) -> bool:
+    """Whether the day printed at ``place`` stands in a start form (#2941)."""
+
+    return _start_form(text, place) is not None
 
 
 # The last day of something, in the words directly in front of its date, in every
@@ -6581,12 +6268,11 @@ def start_basis_issues(
                 )
                 else f"{where}: a date that the unit text prints, but in no start "
                 "form. In a manual, policy or guidance unit a printed day is a start "
-                "only in one of these forms: a start word in front of it in the same "
-                "clause (`effective`, `beginning`, `as of`, `on or after`), `effective "
-                "date` behind it, an `Effective Date` label or table column, the first "
-                "day of a period that the text states, or a sentence of a rule that "
-                "opens with it. A day of an issue, a revision, an update, a memo or a "
-                "page head is none. No other evidence of this unit gives it a basis"
+                "only in one of these forms: an `Effective` or `Effective Date` label "
+                "directly in front of it, `effective` at the start of a line, a start "
+                "word behind a dash, or `Implementation Date:`. A day of an issue, a "
+                "revision, an update, a memo or a page head is none. No other "
+                "evidence of this unit gives it a basis"
                 if day is not None
                 and needs_printed_start_form(evidence.unit_citation_paths)
                 and _prints_start(

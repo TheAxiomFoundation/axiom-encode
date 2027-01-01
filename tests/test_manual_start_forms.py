@@ -142,6 +142,68 @@ KNOWN_BAD = [
     ("Income amounts as of 6/30/2024 are 3 times the old level.", "2024-06-30"),
     ("Rates effective 7/1/2024 are 12 months old.", "2024-07-01"),
     ("Resource limits as of 1/1/1997 are 2 times higher than today.", "1997-01-01"),
+    # Cases of the refusal lists of dropped forms: no form reads them now.
+    ("Updated the income limits, effective October 1, 2026.", "2026-10-01"),
+    ("Revised the income limits, effective October 1, 2026.", "2026-10-01"),
+    ("Changed the income limits, effective October 1, 2026.", "2026-10-01"),
+    ("Approval Date 05/03/2024, the effective date of the plan", "2024-05-03"),
+    ("Approved 05/03/2024, the effective date of the plan", "2024-05-03"),
+    ("Prior Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Previous Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Former Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Old Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Superseded Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Repealed Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Rescinded Effective Date\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date Revised\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date REV.3\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date Updated\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date Issue\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date Release\n$405 11/01/11", "2011-11-01"),
+    ("Effective Date Review\n$405 11/01/11", "2011-11-01"),
+    ("Plan 6/29/2022 Effective Date N/A", "2022-06-29"),
+    ("Rates is rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates are rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates was rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates were rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates be rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates been rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates being rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates has rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates have rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates had rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates do rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates does rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates did rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates will rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates would rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates shall rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates should rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates may rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates might rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates can rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates could rise effective October 1, 2026.", "2026-10-01"),
+    ("Rates must rise effective October 1, 2026.", "2026-10-01"),
+    ("It set rates effective October 1, 2026.", "2026-10-01"),
+    ("He set rates effective October 1, 2026.", "2026-10-01"),
+    ("She set rates effective October 1, 2026.", "2026-10-01"),
+    ("They set rates effective October 1, 2026.", "2026-10-01"),
+    ("We set rates effective October 1, 2026.", "2026-10-01"),
+    ("You set rates effective October 1, 2026.", "2026-10-01"),
+    ("I set rates effective October 1, 2026.", "2026-10-01"),
+    ("Rates raised effective October 1, 2026.", "2026-10-01"),
+    ("His income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Her income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Their income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Its income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Old income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Prior income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Former income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Previous income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("Example income limits effective October 1, 2026 are $500.", "2026-10-01"),
+    ("The program began July 1, 2008 until the grant ran out.", "2008-07-01"),
+    ("The program began July 1, 2008 and ran through June 30, 2010.", "2008-07-01"),
+    ("The original implementation date of June 1, 2012 was postponed.", "2012-06-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -169,6 +231,94 @@ LOST_TRUE_STARTS = [
         "02/01/2026 and pending as of 2/1/2026",
         "2026-02-01",
     ),
+    # Starts of the forms dropped in round 6 (#2941): a start word inside a
+    # sentence, a value noun phrase, "effective date" behind the day, an
+    # "Effective Date" column, a period in a title or behind "for", "during",
+    # "from", and the labelled starts other than "Implementation Date:". They
+    # kept too many reference days on the development set; later candidates for
+    # the start design.
+    ("The adjustments are effective October 1, 2026.", "2026-10-01"),
+    (
+        "SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH SEPTEMBER 30, 2027\n\nHousehold size",
+        "2026-10-01",
+    ),
+    (
+        "STANDARD UTILITY ALLOWANCES FROM 5/1/2025 THROUGH 9/30/2026 AS OF 10/1/2026\n\nHeating $500",
+        "2026-10-01",
+    ),
+    ("Amount Effective Date $405 11/01/11 $419 10/01/12 $434 10/01/13", "2012-10-01"),
+    (
+        "Standard Utility Allowance (SUA) Amount of Deduction Effective Date $615 10/01/25 $637 10/01/2026\n\nLimited Utility Allowance",
+        "2026-10-01",
+    ),
+    (
+        "Household Size 1 2 3 Effective Date Amount of Deduction $147 $147 $155 10/01/11\n\nAmount of Deduction $149 $149 $160 10/01/12",
+        "2012-10-01",
+    ),
+    ("The amount is $500, beginning December 1, 1999.", "1999-12-01"),
+    ("Beginning January 1, 2011, we are making several changes.", "2011-01-01"),
+    ("The rule takes effect on July 1, 2024.", "2024-07-01"),
+    ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
+    ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
+    ("The period of October 1, 2026 through September 30, 2027.", "2026-10-01"),
+    ("FY 2027 (October 1, 2026 - September 30, 2027)", "2026-10-01"),
+    ("Coverage may not start prior to January 1, 2014.", "2014-01-01"),
+    ("The revised income standards are effective October 1, 2026.", "2026-10-01"),
+    (
+        "Replacing the prior table, the new table is effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, 2026, by the COLA.",
+        "2025-10-01",
+    ),
+    (
+        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, 2026, by the COLA.",
+        "2026-10-01",
+    ),
+    ("Implementation date for RI-22-0006 is March 11, 2021.", "2021-03-11"),
+    ("The State anticipates an implementation date of June 1, 2012.", "2012-06-01"),
+    ("The amendment has an effective date(s) of January 01, 2019.", "2019-01-01"),
+    ("Effective date for Amendment 1 is January 5, 1999.", "1999-01-05"),
+    ("Payments were approved back to 12/1/2001.", "2001-12-01"),
+    ("Coverage is approved from July 1, 2024 forward.", "2024-07-01"),
+    ("Medical assistance paid by the agency since 7-1-92 is claimed.", "1992-07-01"),
+    ("Claims paid 6/15/84 and later count.", "1984-06-15"),
+    ("The Partnership program began July 1, 2008.", "2008-07-01"),
+    ("Rates effective August 1, 2026.", "2026-08-01"),
+    ("Income limits effective October 1, 2026", "2026-10-01"),
+    ("The COLA applies to allotments effective October 1, 2026.", "2026-10-01"),
+    ("New deductions effective with certifications on October 1, 2026.", "2026-10-01"),
+    (
+        "Page 3 of 7 SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH SEPTEMBER 30, 2027.\n\nHousehold size",
+        "2026-10-01",
+    ),
+    ("Standard Deduction amounts as of 10/1/2026 are $209.", "2026-10-01"),
+    ("Income limits effective October 1, 2026 are shown below.", "2026-10-01"),
+    ("The maximum allotments effective October 1, 2026 are:", "2026-10-01"),
+    ("Rates are effective August 1, 2026.", "2026-08-01"),
+    ("Payment levels effective January 1, 2018: the table", "2018-01-01"),
+    ("Amended effective March 1, 2026.", "2026-03-01"),
+    ("Revised 10/01/2025\n\nThe limits are effective October 1, 2025.", "2025-10-01"),
+    # Clauses that an abbreviation kept whole, for a start word inside a sentence.
+    ("Effective per i.e. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per USDA. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per eff. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Rev. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per No. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Jan. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Feb. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Mar. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Apr. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Jun. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Jul. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Aug. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Sept. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Oct. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Nov. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per Dec. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per etc. memo beginning October 1, 2026.", "2026-10-01"),
+    ("Effective per vs. memo beginning October 1, 2026.", "2026-10-01"),
 ]
 
 # Refused on main already (a title or notice line, a manual stamp): guards that the
@@ -190,103 +340,22 @@ REGRESSION_GUARDS = [
 ]
 
 KNOWN_GOOD = [
-    # USDA fiscal 2027 COLA memo.
-    ("The adjustments are effective October 1, 2026.", "2026-10-01"),
-    # North Carolina FNS 360.
+    # (a) an "Effective (Date)" label directly in front of the day.
     ("Maximum Monthly Income - Effective October 1, 2025", "2025-10-01"),
-    ("Income Limits - Eﬀective October 1, 2025 (ﬁscal year)", "2025-10-01"),
-    # Fiscal 2027 COLA pages: a title in capitals that states the period.
-    (
-        "SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH SEPTEMBER 30, "
-        "2027\n\nHousehold size",
-        "2026-10-01",
-    ),
-    # Indiana 3020: "as of" at the head of a column.
-    (
-        "STANDARD UTILITY ALLOWANCES FROM 5/1/2025 THROUGH 9/30/2026 AS OF "
-        "10/1/2026\n\nHeating $500",
-        "2026-10-01",
-    ),
-    # Nebraska deduction tables: an "Effective Date" column, then amount-day pairs.
-    ("Amount Effective Date $405 11/01/11 $419 10/01/12 $434 10/01/13", "2012-10-01"),
-    (
-        "Standard Utility Allowance (SUA) Amount of Deduction Effective Date "
-        "$615 10/01/25 $637 10/01/2026\n\nLimited Utility Allowance",
-        "2026-10-01",
-    ),
-    (
-        "Household Size 1 2 3 Effective Date Amount of Deduction $147 $147 $155 "
-        "10/01/11\n\nAmount of Deduction $149 $149 $160 10/01/12",
-        "2012-10-01",
-    ),
-    # SSA POMS.
-    ("The amount is $500, beginning December 1, 1999.", "1999-12-01"),
-    ("Beginning January 1, 2011, we are making several changes.", "2011-01-01"),
-    # Other forms of the closed list.
+    ("Income Limits - E\ufb00ective October 1, 2025 (\ufb01scal year)", "2025-10-01"),
     ("Effective Date: 10/01/2026", "2026-10-01"),
     ("eff. 10/01/2026", "2026-10-01"),
-    ("The rule takes effect on July 1, 2024.", "2024-07-01"),
-    ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
-    ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
-    ("The period of October 1, 2026 through September 30, 2027.", "2026-10-01"),
-    ("FY 2027 (October 1, 2026 - September 30, 2027)", "2026-10-01"),
-    ("Coverage may not start prior to January 1, 2014.", "2014-01-01"),
-    # A change or a negation that is not next to the start word.
-    ("The revised income standards are effective October 1, 2026.", "2026-10-01"),
-    (
-        "Replacing the prior table, the new table is effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    # A month abbreviation and "i.e." end no clause; a list of days shares its word.
-    (
-        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, "
-        "2026, by the COLA.",
-        "2025-10-01",
-    ),
-    (
-        "The allowance rises, i.e., beginning Oct. 1, 2025 and again on Oct. 1, "
-        "2026, by the COLA.",
-        "2026-10-01",
-    ),
-    # New shapes, each with a partner in KNOWN_BAD.
-    ("Implementation date for RI-22-0006 is March 11, 2021.", "2021-03-11"),
-    ("The State anticipates an implementation date of June 1, 2012.", "2012-06-01"),
-    ("The amendment has an effective date(s) of January 01, 2019.", "2019-01-01"),
-    ("Effective date for Amendment 1 is January 5, 1999.", "1999-01-05"),
-    ("Payments were approved back to 12/1/2001.", "2001-12-01"),
-    ("Coverage is approved from July 1, 2024 forward.", "2024-07-01"),
-    ("Medical assistance paid by the agency since 7-1-92 is claimed.", "1992-07-01"),
-    ("Claims paid 6/15/84 and later count.", "1984-06-15"),
-    ("The Partnership program began July 1, 2008.", "2008-07-01"),
-    # A noun phrase with no verb in front of the start word, or what a rule applies
-    # to or covers.
-    ("Rates effective August 1, 2026.", "2026-08-01"),
-    ("Income limits effective October 1, 2026", "2026-10-01"),
-    ("The COLA applies to allotments effective October 1, 2026.", "2026-10-01"),
-    (
-        "New deductions effective with certifications on October 1, 2026.",
-        "2026-10-01",
-    ),
-    # Round 5: a dash heads the start word; a colon label; the stored North
-    # Carolina FNS 360 line ("ti" as U+019F); a title behind a page line; a value
-    # noun phrase with the start word inside its clause.
     ("Child Care Provider Payment Rates\u2014Effective October 1, 2026", "2026-10-01"),
     ("Implementation Date: March 1, 2026", "2026-03-01"),
     ("E\ufb00ec\u019fve October 1, 2025", "2025-10-01"),
+    # (b) "effective" at the start of a line.
+    ("(a) effective July 1, 2024, the limit is $50.", "2024-07-01"),
     (
-        "Page 3 of 7 SNAP INCOME ELIGIBILITY STANDARDS OCTOBER 1, 2026, THROUGH "
-        "SEPTEMBER 30, 2027.\n\nHousehold size",
+        "The limits change.\neffective October 1, 2026 the standard is $209.",
         "2026-10-01",
     ),
-    ("Standard Deduction amounts as of 10/1/2026 are $209.", "2026-10-01"),
-    ("Income limits effective October 1, 2026 are shown below.", "2026-10-01"),
-    ("The maximum allotments effective October 1, 2026 are:", "2026-10-01"),
-    # A start word that heads its clause.
-    ("Rates are effective August 1, 2026.", "2026-08-01"),
-    ("Payment levels effective January 1, 2018: the table", "2018-01-01"),
-    ("Amended effective March 1, 2026.", "2026-03-01"),
-    # A stamp and a start form for the same day: the form counts.
-    ("Revised 10/01/2025\n\nThe limits are effective October 1, 2025.", "2025-10-01"),
+    # (a) the abbreviation in brackets.
+    ("Standard deduction $209 (Eff. 10/01/24)", "2024-10-01"),
 ]
 
 
@@ -423,9 +492,9 @@ def test_the_count_reads_only_the_release_files(tmp_path):
     assert result["files"] == 1 and result["file_problems"] == []
     assert result["distinct_rows_with_text"] == 2
     assert result["printed_starts_main"] == 3
-    assert result["printed_starts_with_forms"] == 2
-    [group] = result["removed_places_by_front"]
-    assert group["front"] == "revised" and group["places"] == 1
+    assert result["printed_starts_with_forms"] == 1
+    fronts = {g["front"]: g["places"] for g in result["removed_places_by_front"]}
+    assert fronts["revised"] == 1 and sum(fronts.values()) == 2
     # A citation without a class counts under none.
     rows.append({"citation_path": "bare", "body": "Effective July 1, 2024."})
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
@@ -442,7 +511,6 @@ def test_the_count_reads_only_the_release_files(tmp_path):
 # Each word of each refusal list inside the forms, with a text that the word alone
 # keeps out of every start form: (list, word as written in the pattern, text, day).
 LIST_WORDS = [
-    # An older document in the clause in front of the start word.
     (
         "_CLAUSE_OLDER_DOCUMENT",
         r"supersed\w*",
@@ -461,10 +529,9 @@ LIST_WORDS = [
         "Rescinds Transmittal 12, Effective October 1, 2026",
         "2026-10-01",
     ),
-    # A negation, an older rule or a change of the page next to the start word.
     (
         "_NEGATION_NEXT_TO_START",
-        "not",
+        r"not",
         "Rates - Not Yet Effective October 1, 2026",
         "2026-10-01",
     ),
@@ -476,31 +543,31 @@ LIST_WORDS = [
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "never",
+        r"never",
         "Never Again Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "cannot",
+        r"cannot",
         "Cannot Now Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "prior",
+        r"prior",
         "Prior Effective Date: 10/01/2025",
         "2025-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "previous",
+        r"previous",
         "Previous Effective October 1, 2025",
         "2025-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "former",
+        r"former",
         "Former Effective October 1, 2025",
         "2025-10-01",
     ),
@@ -512,19 +579,19 @@ LIST_WORDS = [
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "updated",
+        r"updated",
         "Page Updated Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "revised",
+        r"revised",
         "Page Revised Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_NEGATION_NEXT_TO_START",
-        "changed",
+        r"changed",
         "Page Changed Effective October 1, 2026",
         "2026-10-01",
     ),
@@ -532,289 +599,31 @@ LIST_WORDS = [
     (
         "_CHANGE_LOG_CLAUSE",
         "updated",
-        "Updated the income limits, effective October 1, 2026.",
+        "Updated for the new year: Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_CHANGE_LOG_CLAUSE",
         "revised",
-        "Revised the income limits, effective October 1, 2026.",
+        "Revised for the new year: Effective October 1, 2026",
         "2026-10-01",
     ),
     (
         "_CHANGE_LOG_CLAUSE",
         "changed",
-        "Changed the income limits, effective October 1, 2026.",
+        "Changed for the new year: Effective October 1, 2026",
         "2026-10-01",
-    ),
-    # Another date label or "Approved" in front of a day with "effective date" behind.
-    (
-        "_DATE_LABEL_IN_FRONT",
-        r"[A-Za-z]+\s+date",
-        "Approval Date 05/03/2024, the effective date of the plan",
-        "2024-05-03",
-    ),
-    (
-        "_DATE_LABEL_IN_FRONT",
-        "approved",
-        "Approved 05/03/2024, the effective date of the plan",
-        "2024-05-03",
-    ),
-    # An older head in front of an "Effective Date" column.
-    ("_OLDER_HEAD", "prior", "Prior Effective Date\n$405 11/01/11", "2011-11-01"),
-    ("_OLDER_HEAD", "previous", "Previous Effective Date\n$405 11/01/11", "2011-11-01"),
-    ("_OLDER_HEAD", "former", "Former Effective Date\n$405 11/01/11", "2011-11-01"),
-    ("_OLDER_HEAD", "old", "Old Effective Date\n$405 11/01/11", "2011-11-01"),
-    (
-        "_OLDER_HEAD",
-        r"supersed\w*",
-        "Superseded Effective Date\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    (
-        "_OLDER_HEAD",
-        r"repeal\w*",
-        "Repealed Effective Date\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    (
-        "_OLDER_HEAD",
-        r"rescind\w*",
-        "Rescinded Effective Date\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    # Another date head between an "Effective Date" head and the cell.
-    (
-        "_OTHER_DATE_HEAD",
-        r"revis\w+",
-        "Effective Date Revised\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    ("_OTHER_DATE_HEAD", r"rev\.", "Effective Date REV.3\n$405 11/01/11", "2011-11-01"),
-    (
-        "_OTHER_DATE_HEAD",
-        r"updated",
-        "Effective Date Updated\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    (
-        "_OTHER_DATE_HEAD",
-        r"issued?",
-        "Effective Date Issue\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    (
-        "_OTHER_DATE_HEAD",
-        r"release",
-        "Effective Date Release\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    (
-        "_OTHER_DATE_HEAD",
-        r"review",
-        "Effective Date Review\n$405 11/01/11",
-        "2011-11-01",
-    ),
-    # "N/A" behind an "Effective Date" label: the label heads its own cell.
-    (
-        "_LABEL_HEADS_A_CELL",
-        r"N\s*/\s*A\b",
-        "Plan 6/29/2022 Effective Date N/A",
-        "2022-06-29",
-    ),
-    # A verb or a subject pronoun in the noun phrase in front of the start word.
-    ("_NOT_A_NOUN", "is", "Rates is rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "are", "Rates are rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "was", "Rates was rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "were", "Rates were rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "be", "Rates be rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "been", "Rates been rise effective October 1, 2026.", "2026-10-01"),
-    (
-        "_NOT_A_NOUN",
-        "being",
-        "Rates being rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    ("_NOT_A_NOUN", "has", "Rates has rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "have", "Rates have rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "had", "Rates had rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "do", "Rates do rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "does", "Rates does rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "did", "Rates did rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "will", "Rates will rise effective October 1, 2026.", "2026-10-01"),
-    (
-        "_NOT_A_NOUN",
-        "would",
-        "Rates would rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    (
-        "_NOT_A_NOUN",
-        "shall",
-        "Rates shall rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    (
-        "_NOT_A_NOUN",
-        "should",
-        "Rates should rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    ("_NOT_A_NOUN", "may", "Rates may rise effective October 1, 2026.", "2026-10-01"),
-    (
-        "_NOT_A_NOUN",
-        "might",
-        "Rates might rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    ("_NOT_A_NOUN", "can", "Rates can rise effective October 1, 2026.", "2026-10-01"),
-    (
-        "_NOT_A_NOUN",
-        "could",
-        "Rates could rise effective October 1, 2026.",
-        "2026-10-01",
-    ),
-    ("_NOT_A_NOUN", "must", "Rates must rise effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "it", "It set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "he", "He set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "she", "She set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "they", "They set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "we", "We set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "you", "You set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", "i", "I set rates effective October 1, 2026.", "2026-10-01"),
-    ("_NOT_A_NOUN", r"\w+ed", "Rates raised effective October 1, 2026.", "2026-10-01"),
-    # A possessive or an older rule that opens a value noun phrase.
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "his",
-        "His income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "her",
-        "Her income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "their",
-        "Their income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "its",
-        "Its income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "old",
-        "Old income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "prior",
-        "Prior income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "former",
-        "Former income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "previous",
-        "Previous income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    (
-        "_OWNED_OR_OLDER_LEAD",
-        "example",
-        "Example income limits effective October 1, 2026 are $500.",
-        "2026-10-01",
-    ),
-    # Round 4: a word behind the day that takes a labelled start back.
-    (
-        "_PROGRAM_ENDS_BEHIND",
-        "ended",
-        "The program began July 1, 2008 as a pilot and ended June 30, 2010.",
-        "2008-07-01",
-    ),
-    (
-        "_PROGRAM_ENDS_BEHIND",
-        "until",
-        "The program began July 1, 2008 until the grant ran out.",
-        "2008-07-01",
-    ),
-    (
-        "_PROGRAM_ENDS_BEHIND",
-        "through",
-        "The program began July 1, 2008 and ran through June 30, 2010.",
-        "2008-07-01",
-    ),
-    (
-        "_START_PUT_OFF_BEHIND",
-        "delayed",
-        "The original implementation date of June 1, 2012 was delayed.",
-        "2012-06-01",
-    ),
-    (
-        "_START_PUT_OFF_BEHIND",
-        "postponed",
-        "The original implementation date of June 1, 2012 was postponed.",
-        "2012-06-01",
     ),
 ]
 
-
-# Abbreviations whose full stop ends no clause: without the word, the stop ends the
-# clause and the start word in front of it no longer reaches the day.
-ABBREVIATION_WORDS = [
-    (r"\b[A-Za-z]", "Effective per i.e. memo beginning October 1, 2026."),
-    ("[A-Z]+", "Effective per USDA. memo beginning October 1, 2026."),
-] + [
-    (word, f"Effective per {text}. memo beginning October 1, 2026.")
-    for word, text in [
-        ("eff", "eff"),
-        ("rev", "Rev"),
-        ("no", "No"),
-        ("jan", "Jan"),
-        ("feb", "Feb"),
-        ("mar", "Mar"),
-        ("apr", "Apr"),
-        ("jun", "Jun"),
-        ("jul", "Jul"),
-        ("aug", "Aug"),
-        ("sept?", "Sept"),
-        ("oct", "Oct"),
-        ("nov", "Nov"),
-        ("dec", "Dec"),
-        ("etc", "etc"),
-        ("vs", "vs"),
-    ]
-]
 
 # Every list of words inside the forms, written out: a new list without cases fails
-# the coverage test. For "_LABEL_HEADS_A_CELL" only its word "N/A" is a list.
+# the coverage test.
 LIST_NAMES = {
     "_CLAUSE_OLDER_DOCUMENT",
     "_NEGATION_NEXT_TO_START",
     "_CHANGE_LOG_CLAUSE",
-    "_DATE_LABEL_IN_FRONT",
-    "_OLDER_HEAD",
-    "_OTHER_DATE_HEAD",
-    "_NOT_A_NOUN",
-    "_PROGRAM_ENDS_BEHIND",
-    "_START_PUT_OFF_BEHIND",
-    "_ABBREVIATION",
-    "_OWNED_OR_OLDER_LEAD",
 }
-PARTIAL_LISTS = {"_LABEL_HEADS_A_CELL": {r"N\s*/\s*A\b"}}
 
 
 def _without(pattern, word):
@@ -832,8 +641,6 @@ def _without(pattern, word):
 
 
 def _cases(name):
-    if name == "_ABBREVIATION":
-        return [word for word, _ in ABBREVIATION_WORDS]
     return [word for listed, word, *_ in LIST_WORDS if listed == name]
 
 
@@ -843,28 +650,13 @@ def _has_form(text, start):
 
 
 def test_every_word_of_the_refusal_lists_has_a_case():
-    listed = {name for name, *_ in LIST_WORDS} | {"_ABBREVIATION"}
-    assert listed == LIST_NAMES | set(PARTIAL_LISTS)
+    assert {name for name, *_ in LIST_WORDS} == LIST_NAMES
     for name in LIST_NAMES:
         rest = getattr(sde, name).pattern
         for word in _cases(name):
             rest = _without(rest, word)
         # Only an empty group is left: no word of the list is without a case.
         assert "(?:)" in rest or "(?i:)" in rest, (name, rest)
-    for name, words in PARTIAL_LISTS.items():
-        assert set(_cases(name)) == words
-
-
-@pytest.mark.parametrize(("word", "text"), ABBREVIATION_WORDS)
-def test_each_abbreviation_keeps_its_clause_whole(monkeypatch, word, text):
-    start = "2026-10-01"
-    assert _has_form(text, start)
-    assert basis(text, start) == "printed"
-    regex = sde._ABBREVIATION
-    monkeypatch.setattr(
-        sde, "_ABBREVIATION", re.compile(_without(regex.pattern, word), regex.flags)
-    )
-    assert not _has_form(text, start)
 
 
 @pytest.mark.parametrize(("name", "word", "text", "start"), LIST_WORDS)

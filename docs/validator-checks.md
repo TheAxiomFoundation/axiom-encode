@@ -1284,67 +1284,29 @@ Known limits of the rule:
 - In a manual, policy or guidance unit (`PRINTED_START_FORM_CLASSES`, from the
   document class of a unit citation path) a printed day is a `printed` start only
   where one place that prints it stands in a start form and is no last day
-  (`_in_start_form`, #2941). The list is closed, and each form is a positive
-  shape; on folded text:
-  1. a start word directly in front of the day (only `on`, `with`, `from`, `in`,
-     `the month of`, `Date` or a colon between): `effective`, `eff.`, `operative`,
-     `takes effect`, `in effect`, `in force`, `beginning`, `starting`, `commencing`,
-     `as of`, `on and after`, `on or after` (`_START_PHRASE`), that heads the clause
-     of the rule: the clause opens with it, or it stands behind a dash, a colon, a
-     bracket, a comma or a list mark, behind a form of `be`, `apply`, `effective`
-     or a history verb (`amended`, `adopted`), it is a label with a capital
-     (`Monthly Deductions Effective`, `AS OF`), a colon behind the day makes the
-     clause a heading (`Payment levels effective January 1, 2018:`), another start
-     word heads the same clause, or it is a verb that says the rule starts (`takes
-     effect`). A start word inside a description is none ("coverage effective
-     10/6/16", "the income level as of", "AFDC program in effect on", "born on or
-     after", "filed on or after"). Refused as well: an older document in the
-     clause (`supersedes`, `repealed`), a negation or a change of the page in the
-     two words in front (`not`, `prior`, `replacing`, `updated`, `revised`), and a
-     clause that opens with `Updated`. Days joined by `and` or `or` share the word
-     in front of the first. Also "not ... before" the day and "for ... beginning
-     after" it;
-  2. `effective date` behind the day, where the day is no cell of another date
-     label: no "<word> Date" label or `Approved` in front of it, and no day or
-     `N/A` behind the label;
-  3. an `Effective (Date)` label in front of the day, also the head of a table
-     column whose cell holds the day (Nebraska "Amount Effective Date $405
-     11/01/11 $419 10/01/12": no sentence and no other date head between, and in
-     front of the cell the head, a border, a `$` amount, a percentage or a day);
-  4. the day opens a period that heads a rule: the period opens its line or
-     clause, stands in a title line in capitals ("... STANDARDS OCTOBER 1, 2026,
-     THROUGH SEPTEMBER 30, 2027"), or behind `for`, `during`, `from`, `of`, `in` or
-     `FY 2027 (`; not inside brackets behind a name ("Vietnam era (Aug. 5, 1964 -
-     May 7, 1975)") or behind a verb ("served July 1, 2022 through ...");
-  5. a labelled start: "implementation date of <day>" (not when "was delayed" or
-     "was postponed" follows), "effective date(s) of <day>", "Effective date for
-     ... is <day>", "paid since <day>" or "paid by <payer> since <day>", "program
-     began <day>" (not when "ended", "until" or "through" follows in the clause),
-     "paid <day> and later"; "retroactively to <day>", "back to <day>" and "from
-     <day> forward" only behind an approval, an eligibility or a coverage
-     (`approved`, `eligible`, `covered`, `coverage`, `benefits`, `date of
-     service`).
-  Form 1 also counts a start word (`effective`, `beginning`, `starting`,
-  `commencing`) behind a noun phrase of at most three words that opens its line
-  or sentence and has no verb ("Rates effective August 1, 2026", "Income limits
-  effective October 1, 2026"), and `effective` or `on or after` behind what a rule
-  applies to or covers ("The COLA applies to allotments effective ...", "It covers
-  services on or after ..."). Both count only where the day ends the clause: the
-  line ends, or a colon or a full stop follows the day ("Her coverage effective
-  10/6/16 ended" is none). Inside a clause, a start word (`effective`, `as of`,
-  `beginning`, `starting`, `commencing`) counts behind a value noun phrase of at
-  most three words with no verb that ends in an amount, standard, rate, limit,
-  allotment, deduction, income, allowance, level or threshold and opens with no
-  possessive or older rule (`his`, `her`, `their`, `its`, `old`, `prior`,
-  `former`, `previous`, `example`). Behind the day the clause ends, a colon
-  follows, or `is`, `are` or `will be` with an amount, a percent, a number that
-  ends the clause, a colon, "shown below", "listed below" or "as follows" ("Standard Deduction
-  amounts as of 10/1/2026 are $209"; not "The income level as of December 31,
-  2013 is used"). A dash (U+2012 to U+2015) in front of the start word
-  heads it ("Rates—Effective"); a hyphen or a soft hyphen glues it
-  ("non-effective"). "Implementation Date: <day>" is a labelled start. A title in
-  capitals behind "Page n of n" on its line states a period as form 4. The form
-  window folds U+019F to "ti" ("EﬀecƟve", North Carolina FNS 360).
+  (`_in_start_form`, #2941). The list is closed and narrow: labels and headings
+  only, each kept at 90% or more right on a development set of 600 read days.
+  On folded text:
+  1. an `Effective` label directly in front of the day: `Effective Date:`,
+     `Effective:`, `Eff.`, or `Effective` / `EFFECTIVE` with a capital
+     ("Monthly Deductions Effective October 1, 2026"); a lowercase `effective`
+     counts only with `date` or a colon;
+  2. `effective` at the start of a line, also behind a list mark ("(a) effective
+     July 1, 2024, ...");
+  3. a start word (`effective`, `eff.`, `beginning`, `starting`, `commencing`)
+     directly behind a dash (U+2012 to U+2015): "Payment Rates—Effective
+     October 1, 2026"; a hyphen or a soft hyphen glues it ("non-effective");
+  4. `Implementation Date:` directly in front of the day.
+  Refused: an older document in the clause of the label (`supersedes`,
+  `repealed`, `rescinds`), a negation, an older rule or a change of the page in
+  the two words in front (`not`, `no longer`, `prior`, `replacing`, `updated`,
+  `revised`), and a clause that opens with `Updated`, `Revised` or `Changed`. The
+  form window folds U+019F to "ti" ("EﬀecƟve", North Carolina FNS 360).
+  Dropped after the development count, as later candidates for the start design:
+  a start word inside a sentence (also behind a value noun phrase, "as of", "in
+  effect on"), `effective date` behind the day, an `Effective Date` table column
+  (10 of 13 right), a period in a title in capitals (0 of 1) or behind `for`,
+  `during` or `from`, and the labelled starts other than `Implementation Date:`.
   The form test folds its window with NFKC, but only to refuse more: the places
   and every other test read the stored text as on main, so the forms never give a
   start that main refuses. A sentence that opens with the day of an event is no
@@ -1364,10 +1326,10 @@ Known limits of the rule:
   row whose `manual_revision_date` is the printed revision day keeps the
   `revision` basis (the Iowa pages), and a row with `effective_start` keeps the
   `metadata` basis: this rule alone does not refuse them.
-  Limits: a true start inside a description gets no form ("Applications filed on
-  or after July 1, 2024", "certified effective October 1, 2026"), nor does "convicted
-  after", "between <day> and <day>", a bare date column, or "Updated <period>" in a
-  title; a start word that heads the clause of a made-up example still counts.
+  Limits: a true start inside a sentence gets no form ("The adjustments are
+  effective October 1, 2026", "Beginning January 1, 2011, we ..."), nor does a
+  period, a table column or "convicted after"; such a start needs another basis. A
+  capital `Effective` that opens the sentence of a made-up example still counts.
 - In every document class a date is no printed start when each place that prints it
   makes it the last day of something (`_prints_last_days_only`): "through September
   30, 2009", or an end verb with the last day of a month ("shall expire not later than
