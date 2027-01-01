@@ -155,6 +155,33 @@ def test_the_entry_ends_when_the_old_file_changes(checkout: Checkout) -> None:
     assert _kinds(checkout.says()) == ALL
 
 
+def test_the_entry_names_the_next_repair_of_the_old_file(checkout: Checkout) -> None:
+    """Before the repair, with it, after it, and when it is undone."""
+    checkout.new()
+    file = checkout.root / OLD
+    old = file.read_text(encoding="utf-8")
+    repaired = old + "# A word more.\n"
+    entry = checkout.content(NEW)
+    digest = hashlib.sha256(repaired.encode()).hexdigest()
+    entry["replacements"][OLD]["next_sha256"] = digest
+    checkout.write(yaml.safe_dump(entry))
+    for text in (old, repaired, old):
+        file.write_text(text, encoding="utf-8")
+        assert checkout.says() == []
+        # Everything else is still reported.
+        checkout.new(NEXT)
+        assert all("9001/b" in issue for issue in checkout.says()) and checkout.says()
+        (checkout.root / NEXT).unlink()
+    file.write_text(repaired + "# And one more.\n", encoding="utf-8")
+    assert _kinds(checkout.says()) == ALL
+    # Once main has the repaired file, its digest is the only one.
+    file.write_text(repaired, encoding="utf-8")
+    checkout.list(NEW)
+    assert checkout.says() == []
+    file.write_text(old, encoding="utf-8")
+    assert _kinds(checkout.says()) == ALL
+
+
 @pytest.mark.parametrize(
     "imports",
     [
@@ -321,6 +348,13 @@ def _without(key: str) -> Callable[[dict[str, Any]], Any]:
         _with(note="a word"),
         _with(sha256="0" * 63),
         _with(sha256=None),
+        _with(next_sha256="0" * 63),
+        _with(next_sha256=None),
+        _with(next_sha256=["0" * 64, "1" * 64]),
+        lambda content: content["replacements"][OLD].update(
+            next_sha256=content["replacements"][OLD]["sha256"]
+        ),
+        _with(next_sha256="0" * 64, note="a word"),
         _with(issue="see the plan"),
         _with(paragraphs=[]),
         _with(paragraphs=NEW),

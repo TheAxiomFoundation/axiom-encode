@@ -24,6 +24,10 @@ exactly this digest, the new file stands under it by its path and lies below it,
 neither of the two imports the other, also not through a third file. So an entry counts
 only while the old file has this digest. A new file may stand there before it exists.
 
+An entry may have one more digest, ``next_sha256``: that of the old file after a repair
+that a signed run brings. It counts like the first one. So the list can name the repaired
+file before the run, which can't change the list.
+
 A list that is missing or has any other form leaves out nothing.
 See docs/paragraph-replacements.md.
 """
@@ -49,6 +53,8 @@ _ENTRY = {
         r"https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*", re.ASCII
     ),
 }
+#: An entry may have this digest too. It is that of the old file after its next repair.
+_NEXT = "next_sha256"
 #: The path of a law file from the root of the checkout. None of its parts begins
 #: with a dot.
 _MODULE = re.compile(r"[a-z0-9_-]+(?:/(?!\.)[\w.-]+)+(?<!\.test)\.yaml", re.ASCII)
@@ -66,7 +72,7 @@ def _is_entry(old: object, entry: object) -> bool:
     if not (
         _is(_MODULE, old)
         and isinstance(entry, Mapping)
-        and set(entry) == {*_ENTRY, "paragraphs"}
+        and set(entry) - {_NEXT} == {*_ENTRY, "paragraphs"}
         and all(_is(pattern, entry[key]) for key, pattern in _ENTRY.items())
     ):
         return False
@@ -102,6 +108,14 @@ def read_replacements(text: bytes) -> Mapping[str, Any]:
                 "its sha256, the address of an issue, and under paragraphs the paths of "
                 "files below it, each once"
             )
+        following = entry.get(_NEXT, "")
+        if _NEXT in entry and (
+            not _is(_ENTRY["sha256"], following) or following == entry["sha256"]
+        ):
+            raise ReplacementsError(
+                f"{PARAGRAPH_REPLACEMENTS}: {old!r} needs another digest than its sha256 "
+                f"under {_NEXT}, or no such key"
+            )
     return entries
 
 
@@ -117,7 +131,8 @@ def _entries(checkout: Path) -> Mapping[str, Any]:
 def listed_paragraphs(content: str, rules_file: Path) -> frozenset[Path]:
     """The listed new files below ``rules_file``, if it holds exactly ``content``.
 
-    None if the list doesn't name this file with the digest of this content.
+    None if the list doesn't name this file with the digest of this content, as the one
+    that it has or as its next one.
     """
 
     below = rules_file.with_suffix("")
@@ -130,6 +145,6 @@ def listed_paragraphs(content: str, rules_file: Path) -> frozenset[Path]:
     except ValueError:
         return frozenset()
     entry = _entries(root.parent).get(old)
-    if entry is None or entry["sha256"] != digest:
+    if entry is None or digest not in (entry["sha256"], entry.get(_NEXT)):
         return frozenset()
     return frozenset(root.parent / path for path in entry["paragraphs"])
