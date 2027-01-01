@@ -743,7 +743,7 @@ _LAW_SECTIONS = re.compile(
 _NO_CODE = r"\s+of\b|,?\s+(?-i:(?!United\b|U\.)[A-Z])"
 # "Section 1 of the CAA 66 (P.L. 89-732)" is a section of that law, but one of "the
 # regulations (P.L. 88-525)" is not.
-_ACT = r"(?:the\s+(?:(?!\b(?:title|Code|IRC|regulations?|rules?)\b)[^.;,()]){1,80}\()?"
+_ACT = r"(?:the\s+(?:(?!\b(?:title|Code|IRC|USC|CFR|regulations?|rules?)\b)[^.;,()]){1,80}\()?"
 _TITLE_BEHIND = (
     r"(?:(?:\s?\(\w{1,5}\))*\s+of\s+"
     rf"(?:title\s+(\d+)\b(?!{_NO_CODE})|({_ACT}{_LAW})))?"
@@ -827,8 +827,9 @@ def _sections_named(text: str) -> tuple[_Names, _Ranges]:
     ("41 CFR 60-1.3", "26 CFR 1.401(k)-1"), an appendix ("5 U.S.C. App. 8"), a number
     without its part ("20 CFR 416.1110-.1112", "273.9 and .10"), the second title of
     "title 26 or title 42", a number behind other words than these ("Internal Revenue
-    Code 62", "section no. 62"), a section without a number of its own ("subsection (b)", "such section", "the following section"), and
-    a number that other words part from the name ("62 and, for a household, 63").
+    Code 62", "section no. 62"), a section without a number of its own ("subsection
+    (b)", "such section", "the following section"), and a number that other words part
+    from the name ("62 and, for a household, 63").
     """
 
     shown = _LAW_SECTIONS.sub(" ", _shown(text))
@@ -1088,8 +1089,9 @@ def _without_number(heading: str, path: str) -> str:
     own = _section_and_number(path)
     if own is None:
         return heading
-    mark = rf"\W*(?:sec(?:tion|\.)\s*)?{re.escape(own[1])}(?![\w(-]|\.\d|\s+of\b)"
-    return re.sub(rf"\A{mark}", "", _shown(heading), flags=re.I)
+    number = rf"\A\W*(?:sec(?:tion|\.)\s*)?{re.escape(own[1])}"
+    more = r"(?![\w-]|\.\d|\s*(?:[(,]|of\b|and\b|or\b))"
+    return re.sub(number + more, "", _shown(heading), flags=re.I)
 
 
 def _words(text: str) -> str:

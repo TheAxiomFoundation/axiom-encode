@@ -497,6 +497,9 @@ def test_the_number_of_a_section_in_its_own_heading_is_no_name(
         # The number of another section, and that of the same one in another title.
         (UNIT, "\u00a7 1087e-1. Terms of loans", "us/statute/20/1087e-1"),
         ("us/statute/42/403/b", "Section 403 of title 26 plans", "us/statute/26/403"),
+        ("us/statute/42/403/b", "Section 403, title 26, plans", "us/statute/26/403"),
+        ("us/statute/42/403/b", "Section 403 (b) of title 26", "us/statute/26/403"),
+        ("us/statute/42/403/b", "\u00a7\u00a7 403 and 408 Plans", "us/statute/26/403"),
         ("us/statute/42/403/b", "Section 403(b) plans", "us/statute/26/403"),
     ],
 )
@@ -747,6 +750,21 @@ def test_the_other_blocks_of_the_page_count(tmp_path, page, carries, heading):
     assert _carries(verdict) is carries, verdict
 
 
+def test_the_heading_of_the_page_of_a_manual_counts(tmp_path):
+    page = {"body": None, "heading": "Pay under 7 CFR 273.2"}
+    verdict = _verdict(
+        tmp_path,
+        "Count the pay.",
+        {RULE: OLD},
+        {RULE: NEW},
+        unit=PAGE,
+        scope=MANUAL,
+        sets=(RULES, RULES_NEXT),
+        beside={PAGE.rpartition("/")[0]: page},
+    )
+    assert not _carries(verdict)
+
+
 @pytest.mark.parametrize(
     "text, carries",
     [
@@ -959,6 +977,8 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("section 62 of the IRC, and the Example Act (P.L. 96-212)", "62"),
         ("section 62 of the plan, and the Example Act (P.L. 96-212)", "62"),
         ("section 62 of the loan rules (Pub. L. 88-525)", "62"),
+        ("section 62 of the loan regulations (Pub. L. 88-525)", "62"),
+        ("section 62 of the USC (Pub. L. 99-514)", "62"),
         ("section 273.2 of the Example Act (Pub. L. 88-525)", "273.2"),
         ("section 1396a of the Example Act (Pub. L. 88-525)", "1396a"),
         (f"section 62 of the {'long ' * 17}Act (Pub. L. 88-525)", "62"),
