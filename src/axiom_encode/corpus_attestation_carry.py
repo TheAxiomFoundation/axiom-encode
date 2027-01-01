@@ -41,12 +41,14 @@ release objects' signatures, and from them:
    (the number that the row prints, or else the last part of its path: ``4.407``
    above ``4.407.3``, but not ``4.40`` above ``4.407``; ``surrounding_context``
    compares the numbers), or because the lower row names it as its
-   ``parent_citation_path`` (``_Lineage``). A row beside a reference is none of
-   these: a change of it refuses nothing.
+   ``parent_citation_path`` (``_Lineage``).
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
-   unit's A resolution equals the manifest's attestation; the unit's amendment
+   unit's A resolution equals the manifest's attestation; for a unit that is a
+   block of a manual page, the page's other blocks that have their own text
+   (``surrounding_context.page_blocks``) have the same numbers, headings and
+   text in both, however long the page is; the unit's amendment
    context (documents and request) is absent in both or identical in both, and
    every amendment document resolves identically (B may add one kind of
    document, rule 7); and no row of an unchanged
@@ -306,6 +308,10 @@ class ResolvedUnitEvidence:
     relocated_unit_digest: str | None = None
     # The discovered amendment documents themselves, in the encoder's order.
     amendment_documents: tuple[Any, ...] = ()
+    # The other blocks of the unit's manual page in page order: each path with
+    # the digest of its heading and text. Empty when there are none, None when
+    # not read.
+    page_blocks: tuple[tuple[str, str], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -1503,6 +1509,13 @@ def classify_attestation_carry(
                 CarryStatus.UNIT_CHANGED,
                 *(f"re-resolved {key} differs" for key in changed),
             )
+    if unit_a.page_blocks != unit_b.page_blocks:
+        differ = {*(unit_a.page_blocks or ())} ^ {*(unit_b.page_blocks or ())}
+        return checked(
+            CarryStatus.CONTEXT_CHANGED,
+            "other blocks of the unit's manual page differ between the releases: "
+            + ", ".join(sorted({path for path, _digest in differ})),
+        )
     amendment_citations: tuple[str, ...] = ()
     if unit_a.has_amendment_context or unit_b.has_amendment_context:
         # Admitted only when the encoder would read the same amendment context
@@ -2948,10 +2961,12 @@ def _view_of(local: Any) -> CorpusView:
 
     from axiom_encode.corpus_resolver import (
         CorpusSourceNotFoundError,
+        iter_active_local_corpus_rows,
         resolve_local_corpus_source,
     )
     from axiom_encode.harness.amendment_reach import amend_other_provisions_only
     from axiom_encode.harness.evals import resolve_corpus_source_unit
+    from axiom_encode.harness.surrounding_context import page_blocks
 
     @functools.cache
     def unit(requested: str) -> ResolvedUnitEvidence:
@@ -2984,6 +2999,40 @@ def _view_of(local: Any) -> CorpusView:
             unit_digest=unit_object_digest(resolved),
             relocated_unit_digest=_relocated_digest(resolved),
             amendment_documents=documents,
+            page_blocks=_other_blocks(requested),
+        )
+
+    @functools.cache
+    def _manual_rows(jurisdiction: str) -> Mapping[str, Any]:
+        rows = iter_active_local_corpus_rows(
+            local,
+            jurisdiction=jurisdiction,
+            document_class="manual",
+            # As for the encoder: a block's text can stand in the rows below it.
+            include_bodyless=True,
+        )
+        # Kept for every unit of the manual, without the notes that no one reads.
+        return {row.row.citation_path: replace(row, metadata={}) for row in rows}
+
+    def _other_blocks(citation_path: str) -> tuple[tuple[str, str], ...]:
+        jurisdiction, document_class = citation_path.split("/")[:2]
+        if document_class != "manual":
+            return ()
+        page = citation_path.rpartition("/")[0] + "/"
+        rows = {
+            path: row
+            for path, row in _manual_rows(jurisdiction).items()
+            if path.startswith(page)
+        }
+        context = page_blocks(citation_path, rows, at_any_length=True)
+        return tuple(
+            (
+                block.citation_path,
+                hashlib.sha256(
+                    json.dumps([block.heading, block.body]).encode("utf-8")
+                ).hexdigest(),
+            )
+            for block in context.page_blocks
         )
 
     def _relocated_digest(resolved: Any) -> str | None:
