@@ -304,6 +304,8 @@ def test_an_older_request_comes_back_with_its_program(repo) -> None:
     written = repo.write_again(later)
     assert repo.refused({WAITS: None, STANDS: later, PROGRAM_FILE: written}) == []
     repo.land()
+    repo.refused({"README.md": "Main is a step further.\n"})
+    repo.land()
     back = {STANDS: repo.request, PROGRAM_FILE: repo.program}
     assert repo.refused({**back, WAITS: later}) == []
     repo.again()
@@ -316,6 +318,9 @@ def test_an_older_request_comes_back_with_its_program(repo) -> None:
     repo.again()
     said = one(repo.refused({**back, STANDS: f"{repo.request}# more\n"}))
     assert said.endswith(f"its request {STANDS} doesn't wait on main, at {WAITS}")
+    repo.again()
+    repo.writer = None
+    assert "are needed to write it again" in one(repo.refused(back))
 
 
 def test_what_main_had_from_the_start_was_not_changed(repo) -> None:
