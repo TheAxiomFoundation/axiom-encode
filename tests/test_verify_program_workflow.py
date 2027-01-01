@@ -55,14 +55,37 @@ def test_the_check_is_the_workflows_own_commit(steps) -> None:
     assert checkout["with"]["ref"] == "${{ job.workflow_sha }}"
 
 
-def test_the_pull_request_comes_last_and_is_only_data(steps) -> None:
-    fetched = [s for s in steps if s.get("with", {}).get("path") == "rules"]
-    assert fetched == [steps[-2]]
-    assert fetched[0]["with"]["fetch-depth"] == 0
-    last = steps[-1]
-    assert last["working-directory"] == "check"
-    assert ".venv/bin/python -I -m axiom_encode.program_check" in last["run"]
-    assert KEY in last["env"]
+def test_the_pull_request_comes_after_the_check_and_is_only_data(steps) -> None:
+    [rules] = [s for s in steps if s.get("with", {}).get("path") == "rules"]
+    installed = [step["name"] for step in steps].index("Install locked dependencies")
+    assert steps[installed + 1] is rules and rules["with"]["fetch-depth"] == 0
+    # Later steps name it only to the check itself, which reads it as Git objects.
+    for step in steps[installed + 2 :]:
+        assert step.get("working-directory") != "rules"
+        if "/rules" in step.get("run", ""):
+            assert step["working-directory"] == "check"
+            assert ".venv/bin/python -I -m axiom_encode.program_check" in step["run"]
+    assert "/rules" in steps[-1]["run"] and KEY in steps[-1]["env"]
+
+
+@pytest.mark.parametrize(
+    ("folder", "repository"),
+    [
+        ("composer", "axiom-compose"),
+        ("engine", "axiom-rules-engine"),
+    ],
+)
+def test_main_names_the_commit_of_each_tool(steps, folder, repository) -> None:
+    [fetched] = [s for s in steps if s.get("with", {}).get("path") == folder]
+    assert fetched["with"]["repository"] == f"TheAxiomFoundation/{repository}"
+    assert fetched["with"]["ref"] == f"${{{{ steps.pins.outputs.{folder} }}}}"
+
+
+def test_the_tools_are_there_only_for_a_program_that_needs_them(steps) -> None:
+    ids = [step.get("id") for step in steps]
+    for step in steps[ids.index("pins") + 1 : -1]:
+        assert step["if"] == "steps.pins.outputs.composer != ''"
+    assert "if" not in steps[-1]
 
 
 def test_actions_are_pinned_and_keep_no_token(steps) -> None:

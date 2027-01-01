@@ -11,8 +11,9 @@ name: Verify program files
 # As a required workflow, an organization rule names this file and a commit.
 # Then a pull request can't leave the check out or change it: the workflow and the
 # code come from that commit, and the scripts that write program files again come
-# from rulespec-us main. The pull request is read as Git objects, and nothing that
-# it brings is run, installed or imported.
+# from rulespec-us main, or from that commit for the composer's programs. The pull
+# request is read as Git objects, and nothing that it brings is run, installed or
+# imported.
 on:
   workflow_call:
   merge_group:
@@ -33,7 +34,8 @@ jobs:
     # Every other repository runs it, so that a wrong name can't switch it off.
     if: github.repository != 'TheAxiomFoundation/axiom-encode'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # For a program of the composer, the engine is built first.
+    timeout-minutes: 45
     # No concurrency group: the ordinary run and the required one would share it, and
     # one would cancel the other.
     steps:
@@ -108,13 +110,74 @@ jobs:
           path: rules
           persist-credentials: false
 
+      # The composer and the engine are needed only for a program that has a request.
+      # Main names their commits, not the pull request.
+      - name: Ask which tools the change needs
+        id: pins
+        working-directory: check
+        env:
+          HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -I -m axiom_encode.program_check \
+            --repo "$GITHUB_WORKSPACE/rules" --head "$HEAD" --pins >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the composer
+        if: steps.pins.outputs.composer != ''
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-compose
+          ref: ${{ steps.pins.outputs.composer }}
+          path: composer
+          persist-credentials: false
+
+      - name: Fetch the engine
+        if: steps.pins.outputs.composer != ''
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: TheAxiomFoundation/axiom-rules-engine
+          ref: ${{ steps.pins.outputs.engine }}
+          path: engine
+          persist-credentials: false
+
+      # No cache: a cached program could stand in for the pinned one.
+      - name: Build the engine
+        if: steps.pins.outputs.composer != ''
+        working-directory: engine
+        run: cargo build --release --locked --bin axiom-rules-engine
+
+      # The composer needs PyYAML only, which the check has.
+      - name: Make the composer's launcher
+        if: steps.pins.outputs.composer != ''
+        run: |
+          set -euo pipefail
+          launcher="$RUNNER_TEMP/axiom-compose"
+          {
+            echo "#!$GITHUB_WORKSPACE/check/.venv/bin/python -I"
+            echo "import sys"
+            echo "sys.path.insert(0, '$GITHUB_WORKSPACE/composer/src')"
+            echo "from axiom_compose.cli import main"
+            echo "raise SystemExit(main())"
+          } > "$launcher"
+          chmod 0755 "$launcher"
+          "$launcher" --help > /dev/null
+
       - name: Compare the change with main
         working-directory: check
         env:
           HEAD: ${{ github.sha }}
           # Public. It verifies the signatures of the encoder's records.
           AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY: ${{ vars.AXIOM_ENCODE_APPLY_SIGNING_PUBLIC_KEY }}
+          COMPOSED: ${{ steps.pins.outputs.composer }}
         run: |
           set -euo pipefail
+          tools=()
+          if [ -n "$COMPOSED" ]; then
+            tools=(
+              --composer "$RUNNER_TEMP/axiom-compose"
+              --engine "$GITHUB_WORKSPACE/engine/target/release/axiom-rules-engine"
+              --repository "${GITHUB_REPOSITORY##*/}"
+            )
+          fi
           .venv/bin/python -I -m axiom_encode.program_check \
-            --repo "$GITHUB_WORKSPACE/rules" --head "$HEAD"
+            --repo "$GITHUB_WORKSPACE/rules" --head "$HEAD" "${tools[@]}"

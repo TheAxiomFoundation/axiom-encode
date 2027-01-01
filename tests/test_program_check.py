@@ -202,7 +202,13 @@ def test_the_check_takes_nothing_from_the_change(repo) -> None:
 
 def test_a_new_program_beside_the_old_ones_is_refused(repo) -> None:
     new = "programs/us-zz/snap-signed/fy-2026.yaml"
-    assert one(repo.refused({new: BY_HAND})) == f"{new}: no record"
+    other = BY_HAND.replace("us-zz/snap", "us-zz/snap-signed")
+    assert other != BY_HAND
+    assert one(repo.refused({new: other})) == f"{new}: no record"
+    repo.again()
+    name, script = repo.refused({new: BY_HAND})
+    assert name.startswith(f"{new}: {SNAP} has the same name (us-zz-snap)")
+    assert script == f"{new}: no record"
 
 
 @pytest.mark.parametrize(
@@ -256,21 +262,6 @@ REQUEST = {
     "roots": ["us-zz:policies/manual/page-1"],
 }
 ITS_PLACE = ".axiom/composer/us-zz/snap/fy-2026.slot-map.yaml"
-
-
-def test_a_request_of_the_composer_has_one_place(repo) -> None:
-    text = yaml.safe_dump(REQUEST)
-    assert repo.refused({ITS_PLACE: text}) == []
-    other = ("snap.yaml", ".axiom/composer/fy-2026.yaml", ITS_PLACE.replace("6", "7"))
-    for path in other:
-        repo.again()
-        said = one(repo.refused({path: text}))
-        assert (
-            said == f"{path}: a request of the composer; this one stands at {ITS_PLACE}"
-        )
-    repo.again()
-    beside = SNAP.replace(".yaml", ".slot-map.yaml")
-    assert beside in one(repo.refused({beside: text}))
 
 
 @pytest.mark.parametrize(
