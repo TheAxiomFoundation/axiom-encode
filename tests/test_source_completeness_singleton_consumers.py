@@ -12,10 +12,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from axiom_encode.harness import source_completeness as sc
+from axiom_encode.harness import stated_amounts
 from axiom_encode.harness import worksheet_composition_evidence as composition
 from axiom_encode.harness import worksheet_exception_evidence as exception
 from axiom_encode.harness import worksheet_operation_evidence as op
 from axiom_encode.harness import worksheet_replacement_evidence as replacement
+from tests import test_stated_amounts as importing
 from tests import test_worksheet_composition_evidence as fixture
 
 
@@ -108,6 +110,7 @@ EXPECTED_CONSUMERS = {
     ("source_completeness", "_closed_fractional_rounding_operand_witness"): 2,
     ("source_completeness", "_fractional_rounding_case_witnesses"): 1,
     ("source_path_shadow", "corroborated_case_links"): 1,
+    ("stated_amounts", "_states"): 1,
     ("worksheet_composition_evidence", "certify"): 2,
     ("worksheet_country_evidence", "_certify"): 1,
     ("worksheet_exception_evidence", "existing_witnesses"): 1,
@@ -195,6 +198,35 @@ def test_bound_scalar_sibling_and_dependencies_refuse_wrong_row(flat, difference
         rules, case, formula_environment={}, allow_bound_row_assertions=True
     )
     assert case == untouched
+
+
+@settings(max_examples=15, deadline=None)
+@given(
+    flat=st.integers(min_value=-1_000_000, max_value=1_000_000),
+    difference=st.integers(min_value=1, max_value=1_000_000),
+)
+def test_only_one_number_states_the_amount_of_an_import(flat, difference):
+    context = importing.files()
+    payload = importing.unit(context)
+    rule = "monthly_allotment_here"
+    name = f"{importing.MODULE}#{rule}"
+    number = {"input": {"income": flat}, "output": {name: flat}}
+    wrong_row = {
+        "input": {"income": flat},
+        "tables": {"Household": [{"income": flat + difference}]},
+        "output": {name: [flat]},
+    }
+    missing = {"input": {"income": flat}, "output": {}}
+
+    def find(item, _importer):
+        path = item.partition("#")[0]
+        return path, context[path]
+
+    with stated_amounts.import_finder_scope(find):
+        found = stated_amounts.stated_amounts(payload, [number])
+        assert set(found.words) == {rule}
+        for case in (wrong_row, missing):
+            assert stated_amounts.stated_amounts(payload, [number, case]) is None
 
 
 @pytest.fixture(scope="module")

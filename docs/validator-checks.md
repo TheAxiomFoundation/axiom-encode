@@ -2620,8 +2620,12 @@ holds:
   `source_relation` record such as `sets`, and the `member_relation` of a derived relation,
   since the engine reads all files with one list of names. The imported file itself has the
   rule that the import names, and no record names the rule that hands it on.
-- The changed case has a known result. A rule that compares the amount and reads an
-  imported yes or no beside it has none, in either order.
+- The comparison decides. The changed fact turns the comparison round. In the case and in
+  the changed case the result is known, and it would be another one if the comparison alone
+  came out the other way. A rule that reads an imported yes or no beside the comparison
+  doesn't show that, in either order. It can if a rule of its own hands the yes or no on,
+  the case states it, and the file that it comes from has no imports. A cap such as
+  `min(amount, limit)` doesn't show it either: at the limit both sides give the same amount.
 
 If a file behind any import of this file is missing, is a composition, or has a name twice
 or a merged key at its top, in `module`, in a rule, in a `source_relation` or in a

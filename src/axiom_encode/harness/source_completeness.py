@@ -46530,6 +46530,8 @@ def _branch_boundary_test_witnesses(
             witness = (rule_name, f"case:{id(case)}")
             if witness in witnesses:
                 continue
+            # Beside a kept result the matched comparison itself has to decide.
+            result_is_kept = bool(held_judgments or stated)
             execution = _case_formula_execution(
                 rule,
                 case,
@@ -46625,9 +46627,9 @@ def _branch_boundary_test_witnesses(
                                 matched_comparison=comparison
                             )
                         )
-                        if held_judgments
+                        if result_is_kept
                         else None,
-                    ) and (bool(held_judgments) or replay_changes_effect())
+                    ) and (result_is_kept or replay_changes_effect())
 
                 if selector_names and any(
                     numeric_value_is_grounded(value, (boundary,))
@@ -48144,6 +48146,7 @@ def _boundary_case_changes_formula_effect(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=set(),
+            stated=stated,
         )
         if comparison_value is None:
             return False
@@ -48222,7 +48225,7 @@ def _boundary_case_changes_formula_effect(
                 candidate_execution is not None
                 and candidate_root_execution is not None
                 and (
-                    not (held_judgments or stated)
+                    not held_judgments
                     or (
                         _exception_effect_changes(
                             _formula_execution_runtime_value(execution),
@@ -48271,6 +48274,7 @@ def _boundary_case_changes_formula_effect(
                         held_judgments=held_judgments,
                         imported_input_reads=imported_input_reads,
                         changed_input_names=changed_input_names,
+                        stated=stated,
                     )
                     if (
                         candidate_comparison_value is None
@@ -48296,6 +48300,7 @@ def _causal_boundary_comparison_value(
     held_judgments: Mapping[str, _BridgedJudgment] | None,
     imported_input_reads: _ImportedInputReads | None,
     changed_input_names: set[str],
+    stated: StatedAmounts | None = None,
 ) -> bool | None:
     """Isolate the matched comparison from other reads of the boundary input."""
 
@@ -48346,6 +48351,9 @@ def _causal_boundary_comparison_value(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=changed_input_names,
+            held_amounts=stated.kept(changed_input_names, dependency_environment)
+            if stated
+            else None,
         )
         replay = _case_formula_execution(
             root_rule,

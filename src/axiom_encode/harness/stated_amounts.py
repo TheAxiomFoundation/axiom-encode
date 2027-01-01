@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import yaml
+from yaml.representer import SafeRepresenter
 
 from .imported_judgment_resolution import _VERSION_FIELDS, PLAIN_RULE_FIELDS
 
@@ -49,10 +50,10 @@ class StatedAmounts:
     words: Mapping[str, frozenset[str]]
 
     def kept(self, changed: set[str], values: Mapping[str, Any]) -> dict[str, Any]:
-        """The values that a change of this one fact leaves as they are."""
+        """The values that a change of this one fact, or of none, leaves as they are."""
 
         names = {name for name in changed if _NAME.fullmatch(name)}
-        if not names:
+        if changed and not names:
             return {}
         return {
             rule: values[rule]
@@ -246,7 +247,7 @@ def _stated(
         return {}
     program = _Program(find)
     everything = program.paths(imports)
-    here = _given(yaml.compose(yaml.safe_dump(rules), Loader=_LOADER).value)
+    here = _given(SafeRepresenter().represent_data(rules).value)
     settled = {}
     for name, (target, digest) in handing.items():
         behind = program.paths([target])
