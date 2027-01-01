@@ -203,8 +203,9 @@ def test_the_texts_of_what_the_module_reads_count(tmp_path):
         ("It adds (4): sections 60 through 65.", "See section 60.", False),
     ],
 )
+@pytest.mark.parametrize("cited", [False, True])
 def test_a_name_in_a_signed_act_counts_when_the_section_does_not_print_it(
-    tmp_path, act, section, carries
+    tmp_path, act, section, carries, cited
 ):
     """The unit's own paragraph has no name; its act prints all of (q)."""
 
@@ -212,7 +213,8 @@ def test_a_name_in_a_signed_act_counts_when_the_section_does_not_print_it(
         "body": act,
         "metadata": {"document_type": "amendment_act", "amendment_target": UNIT},
     }
-    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    path = "us/statute/public-law/119-99-section-1"
+    _write(tmp_path, MORE, {path: row})
     verdict = _verdict(
         tmp_path,
         "(4) A plain rule.",
@@ -220,6 +222,7 @@ def test_a_name_in_a_signed_act_counts_when_the_section_does_not_print_it(
         {INCOME: NEW},
         beside={SECTION: section},
         both=(MORE,),
+        cited=(UNIT, path) if cited else (UNIT,),
     )
     assert _carries(verdict) is carries, verdict
 

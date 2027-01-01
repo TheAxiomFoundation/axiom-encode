@@ -1050,7 +1050,9 @@ def _named_section_reasons(
         return ["the sections that the texts name cannot be compared"]
     names: set[tuple[str, str, str]] = set()
     ranges: set[tuple[tuple[int, ...], ...]] = set()
-    for path in {requested, *references}:
+    # A module can also cite the act that its unit was signed with.
+    documents = {*documents}
+    for path in {requested, *references} - documents:
         try:
             text = view_a.text(path)
         except CitationNotFound:
