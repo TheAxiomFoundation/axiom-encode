@@ -80,7 +80,7 @@ _ABOVE = re.compile(r"\b(?:greater|more)\s+than\s+$", re.IGNORECASE)
 _PERSONS = re.compile(
     r"\s+(?:persons|people|(?:household\s+)?members)\s*(?:[,.;:]|$)", re.IGNORECASE
 )
-_NECESSARY = re.compile(r"\bif\s+necessary\s*(?:[,.;:)]|$)", re.IGNORECASE)
+_NECESSARY = re.compile(r"\bif\s+necessary\s*(?:[.;:)]|$)", re.IGNORECASE)
 _WRITTEN = (
     "Answer these questions in writing for every new version of the file or of its cases."
     " The answers carry the SHA-256 of the file, its cases{other} and this entry."
@@ -765,16 +765,25 @@ def _handed(name, output):
 
 
 def _on_days(rule, first, last):
-    """The formulas of a rule from the first to the last of these days."""
-    dated = sorted(
-        (str(v["effective_from"]), str(v["formula"])) for v in rule["versions"]
-    )
-    ends = [day for day, _formula in dated[1:]] + [None]
+    """The versions of a rule from the first to the last of these days."""
+    dated = sorted(rule["versions"], key=lambda version: str(version["effective_from"]))
+    days = [str(version["effective_from"]) for version in dated]
     return [
-        _on_one_line(formula)
-        for (day, formula), end in zip(dated, ends)
-        if day <= last and (end is None or first < end)
+        version
+        for version, day, following in zip(dated, days, [*days[1:], None])
+        if day <= last and (following is None or first < following)
     ]
+
+
+def _hands_on_another_year(rules, by, others):
+    """Whether a rule reads one of these outputs of other years on a day of this entry."""
+    return any(
+        _names({"versions": [version]}) & others
+        for rule in rules
+        if _names(rule) & others
+        for version in _on_days(rule, by["from"], by["to"])
+        if str(version.get("effective_to") or by["from"]) >= by["from"]
+    )
 
 
 def _hands_on(name, output, rules, by, years):
@@ -785,7 +794,11 @@ def _hands_on(name, output, rules, by, years):
     error if no rule or a second one reads the output, or if this one does more.
     """
     (rule,) = (rule for rule in rules if name in _names(rule))
-    page, formulas = by["citation_path"], _on_days(rule, by["from"], by["to"])
+    page = by["citation_path"]
+    formulas = [
+        _on_one_line(str(version["formula"]))
+        for version in _on_days(rule, by["from"], by["to"])
+    ]
     printed = "|".join(
         _handed(*one)
         for year in years
@@ -883,8 +896,10 @@ def _unlabeled(text, start, words):
 def _printed(row, text, payload, cases, beside):
     """Whether the file takes the amounts of the sentence from the page that prints them.
 
-    ``beside`` holds the entries for this text. Each case belongs to the one of its days,
-    and each of them with a case has to fit.
+    ``beside`` holds the entries for this text. Each case belongs to the one of its days.
+    An entry has to fit if it has a case, or if a rule reads an output of its page that none
+    with a case names. On the days of these entries no rule reads an output that only
+    another one names.
     """
     places = {"citation_path", "physical_start", "text"}
     years = [
@@ -910,27 +925,37 @@ def _printed(row, text, payload, cases, beside):
     ):
         return False
     module, periods = _module(row["citation_path"]), [(*_period(c), c) for c in cases]
-    shared = []
-    for year in years:
-        by = year["answered_by"]
-        own = [c for a, b, c in periods if by["from"] <= a <= b <= by["to"]]
-        shared += own
-        if not own and year == row:
+    shared = [
+        [c for a, b, c in periods if by["from"] <= a <= b <= by["to"]]
+        for by in (year["answered_by"] for year in years)
+    ]
+    if sum(map(len, shared)) != len(cases) or not shared[years.index(row)]:
+        return False
+
+    def page_gives(by, name):
+        return _imported(f"{_module(by['citation_path'])}#{name}", name, payload)
+
+    every = [(year["answered_by"], own) for year, own in zip(years, shared)]
+    printed = {name for by, _own in every for name in by["outputs"]}
+    stated = {name for by, own in every if own for name in by["outputs"]}
+    fitting = [
+        (by, own)
+        for by, own in every
+        if own or any(page_gives(by, name) for name in by["outputs"].keys() - stated)
+    ]
+    known = {name for by, _own in fitting for name in by["outputs"]}
+    if any(_names(rule) & printed - known for rule in payload["rules"]):
+        return False
+    for by, own in fitting:
+        if _hands_on_another_year(payload["rules"], by, printed - by["outputs"].keys()):
             return False
-        page = _module(by["citation_path"])
-        if own and not all(
-            _imported(f"{page}#{name}", name, payload)
-            and _states(
-                *_hands_on(name, output, payload["rules"], by, years),
-                output,
-                rules,
-                own,
-                module,
-            )
-            for name, output in by["outputs"].items()
-        ):
-            return False
-    return len(shared) == len(cases)
+        for name, output in by["outputs"].items():
+            rule = _hands_on(name, output, payload["rules"], by, years)
+            if not page_gives(by, name) or (
+                own and not _states(*rule, output, rules, own, module)
+            ):
+                return False
+    return True
 
 
 def shown(row, text, payload, cases, beside=()):

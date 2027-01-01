@@ -593,6 +593,109 @@ def test_each_year_of_a_file_is_shown(check, edit, cases):
     assert notes == []
 
 
+def from_page(target, *words):
+    """The rule reads the next year's output from this place, and its proof quotes these."""
+
+    def edit(made, rules):
+        next_file(made, rules)
+        made["imports"][-1] = f"{target}#{NEXT}"
+        atoms = [quote(text, NEXT_PAGE) for text in words]
+        atoms.append(imported(NEXT, target=f"{target}#{NEXT}"))
+        rules[HANDED]["metadata"]["proof"]["atoms"][-2:] = atoms
+
+    return edit
+
+
+def only_the_formula(made, rules):
+    next_file(made, rules)
+    made["imports"].pop()
+    del rules[HANDED]["metadata"]["proof"]["atoms"][-2:]
+
+
+def next_file_from(day):
+    def edit(made, rules):
+        next_file(made, rules)
+        rules[HANDED]["versions"][1]["effective_from"] = day
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        from_page("us:policies/town/wrong-page", NEXT_WORDS),
+        from_page(NEXT_PAGE.replace("us/guidance/", "us:policies/")),
+        only_the_formula,
+        # The first year's amount runs on for three months, or for the whole year.
+        next_file_from("2028-01-01"),
+        next_file_from("2028-10-01"),
+    ],
+)
+def test_a_year_without_a_case_is_shown_once_a_rule_reads_its_page(check, edit):
+    _asked, notes = check(TWO_YEARS, edited(edit))
+    assert notes == []
+
+
+def test_a_file_of_one_year_needs_nothing_from_the_next_one(check):
+    """The next page can call its output by the same name, and it can be the same page."""
+    amounts = output(words=NEXT_WORDS, amounts={"1": "$1,100", "2": "$1,400"})
+    for page in (NEXT_PAGE, PAGE):
+        same = {"citation_path": page, "outputs": {GRANT: amounts}}
+        more = same | {"outputs": {GRANT: amounts | {"more": "$300"}}}
+        rows = [next_entry(**same), next_entry(LARGE, True, **more)]
+        asked, notes = check([*BOTH, *rows])
+        assert asked == [] and len(notes) == 2
+    # Two later pages with one name: the import says which of them the file reads.
+    third = {"from": "2028-10-01", "to": "2029-09-30"}
+    third["citation_path"] = NEXT_PAGE.replace("2028", "2029")
+    rows = [next_entry(**third), next_entry(LARGE, True, **third)]
+    asked, notes = check([*TWO_YEARS, *rows], edited(next_file))
+    assert asked == [] and len(notes) == 2
+
+
+def two_areas(end=None):
+    """The first page prints a table for the north too, and the second one doesn't."""
+    made, cases = both_areas()
+    rules = {each["name"]: each for each in made["rules"]}
+    next_file(made, rules)
+    if end:
+        rules[SOUTHERN]["versions"][0]["effective_to"] = end
+    north = {
+        "words": NORTH_WORDS,
+        "by": "household_size",
+        "amounts": {"1": "$1,100", "2": "$1,400", "3": "$1,700"},
+    }
+    return [entry(outputs={GRANT: output(), NORTH: north}), next_entry()], made, cases
+
+
+def test_no_rule_hands_on_what_another_year_alone_prints(check):
+    rows, made, cases = two_areas()
+    stated = copy.deepcopy(NEXT_CASES)
+    for each, size in zip(stated, (1, 2, 3, 4, 6)):
+        each["output"][f"{OWN}#{SOUTHERN}"] = 800 + 300 * size
+    for later in ([], NEXT_CASES, stated):
+        _asked, notes = check(rows, made, [*cases, *later])
+        assert notes == []
+    # The rule for the north ends with the year of its page, or a day too late.
+    for end, counted in (("2027-09-30", True), ("2027-10-01", False)):
+        rows, made, cases = two_areas(end)
+        for later, used in (([], 1), (NEXT_CASES, 2)):
+            _asked, notes = check(rows, made, [*cases, *later])
+            assert len(notes) == used * counted
+
+
+def test_every_output_and_every_year_has_an_amount_above_the_largest_size(check):
+    """One without it keeps the demand on the number in "greater than three persons"."""
+    north = {"words": NORTH_WORDS, "by": "household_size", "amounts": {"3": "$1,700"}}
+    both = {GRANT: output(True), NORTH: north}
+    made, cases = both_areas()
+    asked, notes = check([entry(LARGE, outputs=both)], made, cases)
+    assert LIMIT in kinds(asked) and len(notes) == 1
+    rows, made = [*BOTH, next_entry(), next_entry(LARGE)], edited(next_file)
+    asked, notes = check(rows, made, [*CASES, *NEXT_CASES])
+    assert LIMIT in kinds(asked) and len(notes) == 4
+
+
 def test_the_entry_of_another_year_settles_nothing_here(check):
     # It prints no amount for each person above the largest size.
     asked, notes = check([*BOTH, next_entry(LARGE)])
@@ -627,6 +730,19 @@ def test_two_entries_for_a_place_share_no_day(other, fits):
         else:
             with pytest.raises(ValueError, match="a second entry for this place"):
                 rr.parse(lines)
+
+
+def test_a_third_entry_shares_no_day_with_either_of_two():
+    third = {"from": "2028-10-01", "to": "2029-09-30"}
+    for change, fits in (({}, True), ({"from": "2028-09-30"}, False)):
+        rows = [entry(), next_entry(), next_entry(**third | change)]
+        for order in (rows, rows[::-1], [rows[1], rows[0], rows[2]]):
+            lines = "\n".join(map(json.dumps, order))
+            if fits:
+                assert len(rr.parse(lines)) == 3
+            else:
+                with pytest.raises(ValueError, match="a second entry for this place"):
+                    rr.parse(lines)
 
 
 def test_an_entry_of_another_kind_keeps_the_place_alone():
@@ -806,10 +922,14 @@ NEEDED = "if necessary."
         (f"For households {SIZE}, the", "If the household has moved, the", None, PAIR),
         (f"For households {SIZE}, the", "If necessary for it, the", None, PAIR),
         (NEEDED, "if necessary for the health of the household.", "3", PAIR),
+        (NEEDED, "if necessary, for the health of the household.", "3", PAIR),
+        ("the increment", "if necessary, the increment", "3", PAIR),
         (NEEDED, "unless necessary.", "3", PAIR),
+        (NEEDED, "if eligible.", "3", PAIR),
         # A limit that isn't about the size, or not about the largest printed one.
         (SIZE, "with rent of more than 300 dollars", "300", LIMIT),
         (SIZE, "with more than three members who are sixty", "3", LIMIT),
+        (SIZE, "greater than usual and of at most three persons", "3", LIMIT),
         (SIZE, "of less than three persons", "3", LIMIT),
         (SIZE, "greater than two persons", "2", LIMIT),
         (SIZE, "greater than ten persons", "10", LIMIT),
@@ -839,7 +959,6 @@ def test_other_conditions_and_limits_of_the_sentence_stay(
         (SIZE, "with More Than Three Household Members"),
         (NEEDED, "if necessary"),
         (NEEDED, "(If Necessary)."),
-        ("the increment", "if necessary, the increment"),
     ],
 )
 def test_the_size_and_the_need_to_round_can_be_written_otherwise(check, before, after):

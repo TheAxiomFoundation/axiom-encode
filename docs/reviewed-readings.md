@@ -493,7 +493,8 @@ about that. An output that doesn't depend on a size has no `by`, and its `amount
 `text` is one whole sentence as the check cuts its clauses, with or without its label. An entry on
 a part of it, or on two sentences, changes nothing. For this sentence alone the entry settles
 
-* the calculation and its rounding, with a limit inside it such as "but not more than $500";
+* the calculation and its rounding. A limit that the check doesn't name by itself belongs to it, as
+  in "rounded to the nearest dollar, but not more than $500";
 * the number in "greater than eight persons," or "more than eight members,", if every output of the
   entry has amounts up to eight and `more`. Every other limit that the check finds keeps its demand
   for a case, such as "less than two persons" or "more than two members who are sixty";
@@ -520,12 +521,16 @@ Each number of the sentence still needs a name. The entry counts if
 
 **The next year's amounts get an entry of their own,** with the new page, its outputs and its days.
 It stands beside this one if the two have no day in common. Each case belongs to the entry of its
-month, and the file has to meet every entry that has a case. A case in no entry's days refuses all
-of them. A file with cases of both years imports both pages, whose outputs then need different
-names, and its rule hands each year's amount on from its first day.
+month, and a case in no entry's days refuses all of them. The file has to meet every entry that has
+a case. Once a rule reads the page of another year, the file has to meet that year's entry too, but
+for the cases: the import, the quote and the days. On the days of these entries no rule hands on an
+amount that only another year's entry names. Its version ends with the year of its page, or the next
+version hands on the next amount from the first day of that year. A file for both years imports both
+pages, so their outputs need different names.
 
 At a size that the entry doesn't name, and for an output without sizes, a case can also state
-another amount. The check doesn't compare it, so the reviewer does.
+another amount. Nor does the check compare which of an entry's outputs a rule gives for which place.
+The reviewer does both.
 
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
 does, the check pairs it as always, so that the pair can't go to another condition. No entry
