@@ -41,8 +41,7 @@ release objects' signatures, and from them:
    (the number that the row prints, or else the last part of its path: ``4.407``
    above ``4.407.3``, but not ``4.40`` above ``4.407``; ``surrounding_context``
    compares the numbers), or because the lower row names it as its
-   ``parent_citation_path`` (``_Lineage``). A row beside a reference is none of
-   these: a change of it refuses nothing.
+   ``parent_citation_path`` (``_Lineage``).
 4. Resolution in materialized corpora of both A and B: the unit, every cited
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
