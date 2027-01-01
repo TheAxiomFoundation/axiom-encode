@@ -45,7 +45,10 @@ What the command derives:
   versions, joined as the build joins them. Two homes of one name that no series
   declares are refused, and the refusal says what to declare;
 * the **scope**: the modules that hold a rule on the output path, the root
-  modules, the joined years, and nothing else.
+  modules, the joined years and the files that supply accepted delegations.
+  A page of the pool that sets a rule on a day an output depends on it counts
+  even when the law supplies a default. If no loaded page sets the rule, the
+  refusal lists the pages without predicting which would pass the checks.
 
 A program file holds no rule of law. A sum, a condition over several rules, a formula,
 another name for a rule, a read across entities: all of that is legal content,
@@ -145,7 +148,7 @@ import tomllib
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from itertools import chain
+from itertools import chain, pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -170,6 +173,7 @@ from axiom_encode.program_forms import (
     FORM,
     NOT_FOLLOWED,
     NotRead,
+    address,
     is_a_day,
     load_law_file,
 )
@@ -215,8 +219,16 @@ FEDERAL_JURISDICTION = "us"
 GENERATOR_VERSION = 4
 GENERATOR_LINE = f"# Generator: programs-assemble/v{GENERATOR_VERSION}"
 
-#: Why two homes of one name are refused, and what to do about two years.
-_ONE_HOME = f". A program holds one of them. {HOW_TO_DECLARE}"
+
+def _one_home(targets: Sequence[str]) -> str:
+    """Why two homes of one name are refused, and what to do about it."""
+
+    for whole in targets:
+        for part in targets:
+            if part.startswith(f"{whole}/"):
+                return f". A program holds one of them: {part} is a part of {whole}"
+    return f". A program holds one of them. {HOW_TO_DECLARE}"
+
 
 _VALUE_KINDS = frozenset({"derived", "derived_relation", "data_relation"})
 _RELATION_KINDS = frozenset({"data_relation", "derived_relation"})
@@ -308,6 +320,12 @@ class Rule:
     index: str | None = None
     #: Where the rule begins in its file; 0 for a rule that stands in none.
     line: int = field(default=0, compare=False)
+    #: The rule that a ``sets`` replaces, and the one that comes in its place.
+    sets: tuple[str, str] | None = None
+    #: The record that a ``sets`` names: it leaves that rule to the page.
+    record: str = ""
+    #: The rule that a ``delegates`` record leaves to somebody else.
+    leaves: str | None = None
 
     @property
     def ref(self) -> str:
@@ -656,7 +674,7 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data, other_forms = load_law_file(data_bytes)
+        data, other_forms = load_law_file(data_bytes, target)
     except NotRead as exc:
         raise AssembleError(f"{path}: {exc}") from exc
     except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
@@ -708,6 +726,26 @@ def _rule_lines(data_bytes: bytes) -> dict[str, int]:
     return lines
 
 
+def _sets(rule: Mapping[str, Any]) -> tuple[str, str] | None:
+    body = rule.get("source_relation")
+    if not isinstance(body, Mapping) or body.get("type") != "sets":
+        return None
+    return address(body.get("target")), address(body.get("value"))
+
+
+def _record(rule: Mapping[str, Any]) -> str:
+    body = rule.get("source_relation")
+    basis = body.get("basis") if isinstance(body, Mapping) else None
+    return address(basis.get("delegation")) if isinstance(basis, Mapping) else ""
+
+
+def _leaves(rule: Mapping[str, Any]) -> str | None:
+    body = rule.get("source_relation")
+    if not isinstance(body, Mapping) or body.get("type") != "delegates":
+        return None
+    return address(body.get("target"))
+
+
 def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
@@ -744,6 +782,9 @@ def _module_rules(
                 counts=_counted_relations(raw),
                 index=_as_text(raw.get("indexed_by")),
                 line=(lines or {}).get(raw["name"], 0),
+                sets=_sets(raw),
+                record=_record(raw),
+                leaves=_leaves(raw),
             )
         )
     return tuple(rules)
@@ -994,6 +1035,12 @@ class Loaded:
     years: tuple[Mapping[str, Any], ...] = ()
     #: Why the declared years cannot be joined.
     trouble: str | None = None
+    #: (rule, why) of each ``sets`` that can't be carried out.
+    not_set: tuple[tuple[str, str], ...] = ()
+    #: Each rule that a page sets, with the page's days.
+    set_rules: tuple[Rule, ...] = ()
+    #: Files that supply the delegation records of accepted replacements.
+    delegations: frozenset[str] = frozenset()
 
 
 def _load(
@@ -1030,6 +1077,141 @@ def _load(
         members=tuple(sorted(join.payloads)),
         years=join.report,
     )
+
+
+def _set(
+    loaded: Loaded, originals: Mapping[str, Module], pool: Sequence[str]
+) -> Loaded:
+    """The files with each rule that a page sets, as the engine makes it.
+
+    The rule loses its versions and gets those of the page's rule. So here it reads that
+    one, on its days, and all that is asked of a rule on the way is asked of both.
+    """
+
+    files = [loaded.modules[one] for one in loaded.scoped if one in loaded.modules]
+    rules = {rule.ref: rule for file in files for rule in file.rules}
+    setters: dict[str, list[Rule]] = {}
+    for rule in rules.values():
+        if rule.sets is not None:
+            setters.setdefault(rule.sets[0], []).append(rule)
+    modules, trouble, done = dict(loaded.modules), [], []
+    delegations: set[str] = set()
+    for target, by in sorted(setters.items()):
+        [_, value] = by[0].sets
+        old, new = rules.get(target), rules.get(value)
+        if len(by) > 1:
+            refs = sorted(rule.ref for rule in by)
+            why = f"{' and '.join(refs)} set it, and only one can"
+        elif old is None or new is None or new.module != by[0].module:
+            why = f"{by[0].ref} sets it to {value}: the program has to load the first one, "
+            why += "and the second one has to stand in the file that sets it"
+        elif value in setters:
+            # The engine sets one rule after the other, so the order would decide.
+            why = f"{by[0].ref} sets it to {value}, which is set itself"
+        elif _set_kind(old) != _set_kind(new) or old.kind != "derived":
+            why = f"{by[0].ref} sets it to {value}, which is another kind of value"
+        elif len({start for start, _ in new.days}) < len(new.days):
+            why = f"{by[0].ref} sets it to {value}, and two versions of that begin on "
+            why += "one day"
+        elif why := _not_left(target, by[0], loaded.scoped, originals, pool):
+            why = f"{by[0].ref} sets it, and {why}"
+        else:
+            reads = (new.name,)
+            now = replace(
+                old,
+                reads=reads,
+                counts=(),
+                formulas=reads * len(new.days),
+                days=_until_the_next(new.days),
+                version_reads=(reads,) * len(new.days),
+            )
+            home = modules[old.module]
+            changed = tuple(now if rule is old else rule for rule in home.rules)
+            modules[old.module] = replace(home, rules=changed)
+            done.append(now)
+            delegations.add(by[0].record.partition("#")[0])
+            continue
+        trouble.append((target, why))
+    return replace(
+        loaded,
+        modules=modules,
+        not_set=tuple(trouble),
+        set_rules=tuple(done),
+        delegations=frozenset(delegations),
+    )
+
+
+def _not_left(
+    place: str,
+    page: Rule,
+    scoped: Collection[str],
+    originals: Mapping[str, Module],
+    pool: Sequence[str],
+) -> str | None:
+    """Look up the cited record before the join drops a later year's copy."""
+
+    file, _, name = page.record.partition("#")
+    if page.record and not _target_matches(file, pool):
+        return f"rests on {page.record}, and {file} isn't in the request's pool"
+    if page.record and file not in originals:
+        return f"rests on {page.record}, and {file} wasn't read"
+    rules = originals[file].rules if page.record else ()
+    found = next((rule for rule in rules if rule.name == name), None)
+    if not page.record:
+        why = "names no source_relation.basis.delegation"
+    elif found is None:
+        why = f"rests on {page.record}, which no file that was read has"
+    elif found.leaves is None:
+        why = f"rests on {page.record}, which isn't a source_relation of the type "
+        why += "delegates"
+    elif found.leaves != place:
+        why = f"rests on {page.record}, which is about {found.leaves}"
+    elif file == page.module:
+        why = f"rests on {page.record}, which stands on that page itself"
+    elif file not in scoped:
+        return (
+            f"rests on {page.record}, and the program doesn't load {file}: load it too"
+        )
+    else:
+        return None
+    return (
+        f"{why}: have the page encoded so that its source_relation.basis.delegation is "
+        f"the delegates record of the law for {place}"
+    )
+
+
+def _first_gap(rule: Rule, days: tuple[str, str]) -> str | None:
+    """The first of the program's days on which a rule has no version."""
+
+    day: str | None = days[0]
+    while day is not None and day <= days[1]:
+        version = rule.version_on(day)
+        if version is None:
+            return day
+        day = _day_after(rule.days[version][1])
+    return None
+
+
+def _until_the_next(
+    days: Sequence[tuple[str, str | None]],
+) -> tuple[tuple[str, str | None], ...]:
+    """The days of a rule's versions, each at most until the next one begins.
+
+    For the engine, an older version without a last day comes back when a later one ends.
+    An amount that a page has replaced isn't its amount for the time after.
+    """
+
+    found = []
+    for start, end in days:
+        if later := [other for other, _ in days if other > start]:
+            last = (date.fromisoformat(min(later)) - timedelta(days=1)).isoformat()
+            end = last if end is None else min(end, last)
+        found.append((start, end))
+    return tuple(found)
+
+
+def _set_kind(rule: Rule) -> tuple[str | None, ...]:
+    return rule.kind, rule.entity, rule.dtype, rule.unit, rule.period
 
 
 @dataclass
@@ -1139,7 +1321,12 @@ def walk(
     years = years or Years()
     files = modules
     brought: dict[str, set[str]] = {}
-    loaded = _load(start, files, years)
+
+    def load(targets: Sequence[str]) -> Loaded:
+        loaded = _load(targets, files, years)
+        return _set(loaded, files, pool) if discover else loaded
+
+    loaded = load(start)
     by_name: dict[str, str] = {}
     pool_index: dict[str, list[Rule]] = {}
     # A file that nobody can follow stays in doubt, also if a later one has the name.
@@ -1284,7 +1471,7 @@ def walk(
                 readers=readers_of,
                 loaded=loaded,
             )
-        loaded = _load([*scoped, *added], files, years)
+        loaded = load([*scoped, *added])
         for target in sorted(set(loaded.scoped) - set(scoped)):
             module = loaded.modules.get(target)
             for rule in module.value_rules() if module else ():
@@ -1423,10 +1610,65 @@ def _duplicate_names(
             "scope",
             "defined by more than one module in the program: "
             + ", ".join(sorted(targets))
-            + _ONE_HOME,
+            + _one_home(sorted(targets)),
         )
         for name, targets in sorted(owners.items())
         if len(targets) > 1
+    ]
+
+
+def _outside(
+    targets: Sequence[str], modules: Mapping[str, Module], pool: Sequence[str]
+) -> list[str]:
+    """What these files import and the request's pool doesn't have. Not everything that
+    was read is in it: a declared year isn't."""
+
+    imports = {item for target in targets for item in modules[target].imports}
+    return sorted(
+        item
+        for item in imports
+        if item not in modules or not _target_matches(item, pool)
+    )
+
+
+def _file_refusals(
+    targets: Sequence[str], modules: Mapping[str, Module], pool: Sequence[str]
+) -> list[Refusal]:
+    """Why no program loads one of these files."""
+
+    why = (
+        "a file imports it, and it isn't in the request's pool, so no program loads it"
+    )
+    refusals = [
+        Refusal(target, FORM, why) for target in _outside(targets, modules, pool)
+    ]
+    refusals.extend(
+        Refusal(
+            target,
+            "scope",
+            "is a composition written by hand: a program rests on encoded pages only",
+        )
+        for target in targets
+        if modules[target].kind == "composition"
+    )
+    refusals.extend(
+        Refusal(f"{target}#{rule}" if rule else target, FORM, f"{form}: {NOT_FOLLOWED}")
+        for target in targets
+        for rule, form in modules[target].other_forms
+    )
+    return refusals
+
+
+def _set_refusals(loaded: Loaded, days: tuple[str, str]) -> list[Refusal]:
+    """Why the declared years aren't one rule, or a page's rule doesn't count."""
+
+    why = f"the declared years are not one rule: {loaded.trouble}"
+    found = [Refusal(str(SERIES_PATH), "years", why)] if loaded.trouble else []
+    found += [Refusal(rule, "set", why) for rule, why in loaded.not_set]
+    return found + [
+        Refusal(rule.ref, "set", f"the page's {rule.reads[0]} has no amount on {gap}")
+        for rule in loaded.set_rules
+        if (gap := _first_gap(rule, days)) is not None
     ]
 
 
@@ -1539,10 +1781,10 @@ def _way(result: Walk) -> Way:
     return Way(result.known(), result.relations)
 
 
-def _dated_refusals(
+def _dated_rules(
     outputs: Sequence[Rule], result: Walk, days: tuple[str, str]
-) -> dict[Rule, list[str]]:
-    """What isn't in force although the outputs rest on it, each with why.
+) -> tuple[dict[Rule, list[str]], dict[str, list[tuple[str, str]]]]:
+    """Date refusals and the intervals on which the outputs rest on each rule.
 
     On the program's first day every rule on the way needs a version. On the first
     day of a version that begins later in the program, what that one reads must have
@@ -1552,7 +1794,8 @@ def _dated_refusals(
 
     way, day = _way(result), days[0]
     found: dict[Rule, list[str]] = {}
-    for rule in way.on(outputs, day):
+    initial = way.on(outputs, day)
+    for rule in initial:
         if gone := _not_in_force(rule, day):
             found[rule] = [f"{gone}, and the program begins on {day}"]
     everything = way.on(outputs, None)
@@ -1570,16 +1813,23 @@ def _dated_refusals(
         for turn in (start, _day_after(end))
         if turn is not None and day < turn <= days[1]
     }
-    for start in sorted(later):
-        for rule, reader in way.on(outputs, start).items():
-            if rule in found or not rule.days or reader is None:
+    # Between version boundaries the same rules are read, including parameters.
+    intervals: dict[str, list[tuple[str, str]]] = {}
+    for start, turn in pairwise([day, *sorted(later), None]):
+        last = days[1]
+        if turn is not None:
+            last = (date.fromisoformat(turn) - timedelta(days=1)).isoformat()
+        readers = initial if start == day else way.on(outputs, start)
+        for rule, reader in readers.items():
+            intervals.setdefault(rule.ref, []).append((start, last))
+            if start == day or rule in found or not rule.days or reader is None:
                 continue
             first = min(first for first, _ in rule.days)
             if first > start:
                 found[rule] = [
                     f"begins on {first}, and {reader.ref} needs it on {start}"
                 ]
-    return found
+    return found, intervals
 
 
 def _rule_refusals(result: Walk, dated: Mapping[Rule, list[str]]) -> list[Refusal]:
@@ -2120,8 +2370,10 @@ def _open_names(
     facts: Mapping[str, Fact],
     loaded: Sequence[Module],
     modules: Mapping[str, Module],
+    refused: Collection[str],
 ) -> list[Refusal]:
-    """Each name that nothing answers, unless a listed fact stands for it."""
+    """Each name that nothing answers, unless a listed fact stands for it. ``refused``
+    are the rules that a page sets and that are refused for that."""
 
     refusals = []
     for name in sorted({*result.slots, *result.untold}):
@@ -2148,7 +2400,9 @@ def _open_names(
                 f"{counted[0]} counts its members, and no loaded file says who they are"
             )
         elif name not in facts:
-            why = f"it is not on the list of facts{_near(name, result)}"
+            why = _left_open(readers, loaded, refused) or (
+                f"it is not on the list of facts{_near(name, result)}"
+            )
         elif name in result.name_alone:
             why = (
                 f"it is on the list of facts, and {result.name_alone[name][0]} works it "
@@ -2168,6 +2422,65 @@ def _open_names(
             why = f"read by {asked}, and {answers} answers it: {why}"
             refusals.append(Refusal(name, "open", why))
     return refusals
+
+
+def _left_open(
+    readers: Sequence[Rule], loaded: Sequence[Module], refused: Collection[str]
+) -> str | None:
+    """What to say about a name that only rules read which the law leaves to a page."""
+
+    left = {rule.leaves for file in loaded for rule in file.rules}
+    places = {reader.ref for reader in readers}
+    if not places <= left | refused:
+        return None
+    if places <= refused:
+        names = " and ".join(sorted(places))
+        return f"a page has to set {names}, and the refusal of that says what to do"
+    return (
+        f"the law leaves {' and '.join(sorted(places - refused))} to a page that sets "
+        "it, and no file of the pool does. A question on the list of facts can answer "
+        "instead"
+    )
+
+
+def _forgotten(
+    intervals: Mapping[str, Sequence[tuple[str, str]]],
+    loaded: Loaded,
+    modules: Mapping[str, Module],
+    pool: Sequence[str],
+) -> Iterator[Refusal]:
+    """List pool pages that set a rule while it is read. Check pages only on load."""
+
+    # A loaded setter either took effect or already has its own refusal.
+    done = {rule.ref for rule in loaded.set_rules} | {ref for ref, _ in loaded.not_set}
+    pages: dict[str, set[str]] = {}
+    for target, module in modules.items():
+        if not _target_matches(target, pool):
+            continue
+        for rule in module.rules:
+            if rule.sets is None:
+                continue
+            place, value = rule.sets
+            if place in done or place not in intervals:
+                continue
+            if any(
+                start <= last and (end is None or first <= end)
+                for amount in module.rules
+                if amount.ref == value
+                for start, end in _until_the_next(amount.days)
+                for first, last in intervals[place]
+            ):
+                pages.setdefault(place, set()).add(target)
+
+    for place, targets in sorted(pages.items()):
+        names = ", ".join(sorted(targets))
+        if len(targets) == 1:
+            why = f"{names} sets it and the program doesn't load that page"
+            why += " — load it or take it out of the pool"
+        else:
+            why = f"the pool pages {names} set it and the program loads none of them"
+            why += " — load one or take them out of the pool"
+        yield Refusal(place, "set", why)
 
 
 _FACT_MEASURES = {"yes or no": YES_NO, "amount": MONEY, "place": "text"}
@@ -2229,14 +2542,8 @@ def assemble(
         years=years,
     )
     refusals: list[Refusal] = []
-    if final.loaded.trouble is not None:
-        refusals.append(
-            Refusal(
-                str(SERIES_PATH),
-                "years",
-                f"the declared years are not one rule: {final.loaded.trouble}",
-            )
-        )
+    days = _program_day(slot_map.period), slot_map.until
+    refusals.extend(_set_refusals(final.loaded, days))
     for name, targets in sorted(final.conflicts.items()):
         refusals.append(
             Refusal(
@@ -2244,7 +2551,7 @@ def assemble(
                 "scope",
                 "defined by more than one scoped module: "
                 + ", ".join(targets)
-                + _ONE_HOME,
+                + _one_home(targets),
             )
         )
 
@@ -2255,10 +2562,14 @@ def assemble(
         on_the_way |= {home for home in homes if home is not None}
     read_modules = sorted({rule.module for rule in on_the_way} & set(modules))
     # Nothing imports a later year, so the program names its modules.
-    scope_targets = sorted(
-        set(read_modules) | set(slot_map.roots) | set(final.loaded.members)
-    )
-    days = _program_day(slot_map.period), slot_map.until
+    scope = set(read_modules) | set(slot_map.roots) | set(final.loaded.members)
+    # Discovery can lose the read that brought a delegation in when a page
+    # replaces the original formula. Keep the record even then.
+    if final.loaded.delegations:
+        scope.update(
+            final.loaded.delegations.difference(_import_closure(scope, modules))
+        )
+    scope_targets = sorted(scope)
     refusals.extend(_output_refusals(slot_map, final))
     # An output that is no rule of a page is refused above.
     asked = [
@@ -2266,7 +2577,8 @@ def assemble(
         for name in slot_map.outputs
         if (rule := final.reached.get(name)) is not None and rule.kind == "derived"
     ]
-    refusals.extend(_rule_refusals(final, _dated_refusals(asked, final, days)))
+    dated, intervals = _dated_rules(asked, final, days)
+    refusals.extend(_rule_refusals(final, dated))
     answers, without = _answers(asked, final, lists or {}, days)
     refusals.extend(without)
     entries = program_entries(answers)
@@ -2286,33 +2598,7 @@ def assemble(
     )
     every = sorted(_import_closure(scope_targets, modules))
     closure = [target for target in every if target in modules]
-    # Not everything that was read is in the request's pool: a declared year isn't.
-    outside = sorted(
-        {
-            item
-            for target in closure
-            for item in modules[target].imports
-            if item not in modules or not _target_matches(item, slot_map.pool)
-        }
-    )
-    why = (
-        "a file imports it, and it isn't in the request's pool, so no program loads it"
-    )
-    refusals.extend(Refusal(target, FORM, why) for target in outside)
-    refusals.extend(
-        Refusal(
-            target,
-            "scope",
-            "is a composition written by hand: a program rests on encoded pages only",
-        )
-        for target in closure
-        if modules[target].kind == "composition"
-    )
-    refusals.extend(
-        Refusal(f"{target}#{rule}" if rule else target, FORM, f"{form}: {NOT_FOLLOWED}")
-        for target in closure
-        for rule, form in modules[target].other_forms
-    )
+    refusals.extend(_file_refusals(closure, modules, slot_map.pool))
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}
     refusals.extend(_left_out(slot_map, final.slots.keys() & facts, elsewhere or {}))
@@ -2320,7 +2606,11 @@ def assemble(
     loaded = [final.loaded.modules[target] for target in closure]
     refusals.extend(_filters_of_one_name(loaded))
     refusals.extend(_thing_refusals(asked, final, loaded))
-    refusals.extend(_open_names(slot_map.outputs, final, facts, loaded, modules))
+    refusals.extend(_forgotten(intervals, final.loaded, modules, slot_map.pool))
+    refused = {item.slot for item in refusals if item.op == "set"}
+    refusals.extend(
+        _open_names(slot_map.outputs, final, facts, loaded, modules, refused)
+    )
     spec: dict[str, Any] = {
         "program": slot_map.program,
         "period": slot_map.period,
@@ -2415,6 +2705,11 @@ def assemble(
             if (found := (elsewhere or {}).get(name))
         ]
         + [
+            f"{rule.ref} is set by the page's {rule.reads[0]}, whose own days are asked "
+            "here, and not the days of a number that it reads"
+            for rule in final.loaded.set_rules
+        ]
+        + [
             f"the years of {series} are declared until {last}; later months need the "
             "next year"
             for series, last in (years or Years()).declared_until(final.loaded.scoped)
@@ -2426,7 +2721,7 @@ def assemble(
         "unread_landed_modules": unread,
         "reach": reach_summary(final, modules),
         # Each is refused above.
-        "imports_outside_pool": outside,
+        "imports_outside_pool": _outside(closure, modules, slot_map.pool),
     }
     return Assembly(spec=spec, text=text, report=report, refusals=refusals)
 

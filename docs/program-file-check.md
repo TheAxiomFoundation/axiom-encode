@@ -75,6 +75,22 @@ Anything more is refused, a changed companion test included. The functions that 
 
 **Known exception.** `us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/block-1.yaml` in rulespec-us stands outside the four folders. While nobody changes it, it passes, because the check looks at changed files only. A change to it is refused, a deletion isn't. Its companion test holds no rules, so a change to that passes.
 
+### Pages that set a rule
+
+`programs assemble` accepts text in a rule’s `description` and `visibility`. Joined definitions must agree on `visibility`. A `restates` record may give the address of a parameter of its own file in `value`. The assembler checks that address without comparing the amounts.
+
+A loaded page’s `sets` record replaces a derived rule with a derived rule of that page. The entity, value type, unit and period must match. Only one loaded page may set the rule. The replacement must cover the request’s days.
+
+The page cites a `delegates` record in `source_relation.basis.delegation`. The record must stand in another loaded file and name the exact rule being replaced. This check does not verify the delegating party or the `authority` field. The assembler looks in the original files, so a page may cite either copy of a delegation repeated in two loaded years in the pool. The generated program loads the file it cites, and `--check` checks that file’s signature.
+
+The assembler accepts the file’s `.yaml` suffix in delegation and restatement addresses. It refuses the suffix in `sets.target` and `sets.value`. An omitted page still counts under either spelling.
+
+The shared year join compares a repeated record’s target and delegation citation as written. For example, two years may both cite `law#gives` or both cite `law.yaml#gives`. Mixing those spellings produces the join’s existing refusal. When each year names its own local parameter in `restates.value`, use `module#rule` without `.yaml`. The join maps those two different module addresses to the first year’s parameter.
+
+The delegation refusal says when the cited file is outside the request’s pool or the assembler has not read it. When the assembler reads a file in the pool, it can identify a missing record, a different kind of record or a delegation for another rule.
+
+For an omitted page, the assembler compares the days its replacement applies with the days an output depends on the rule. Even one shared day within the request counts. A default or a listed fact does not hide the page. If no loaded page sets that rule, the refusal names the rule and every matching pool page. It says to load one or remove them from the pool. A page that sets two rules can appear in both lists. The assembler checks a page’s replacements when it loads the page.
+
 ## What is compared with what
 
 The new state is GitHub's merge of the pull request with main, or the merge group. A merge group is checked pull request by pull request, each against the one before it. The first old state is the newest commit on main's own line that the new state contains. Git's merge base would not do: it can name a commit of a merged branch that never stood on main. Without the whole history the check refuses.
