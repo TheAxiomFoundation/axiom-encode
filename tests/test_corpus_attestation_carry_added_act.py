@@ -1,0 +1,316 @@
+"""Rule 7 of the corpus attestation carry: a release adds an act on another section.
+
+The shape is that of six landed files on 20 U.S.C. 1087e(q): a later release
+added the act that amends 20 U.S.C. 1070a, and amendment discovery gives it to
+every unit of title 20. Synthetic text only.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import pytest
+
+from axiom_encode import corpus_attestation_carry as carry
+from axiom_encode.corpus_attestation_carry import (
+    CarryStatus,
+    classify_attestation_carry,
+    corpus_view,
+)
+from tests.release_object_fixtures import TEST_RELEASE_PUBLIC_KEY
+from tests.test_corpus_attestation_carry import (
+    _bind,
+    _manifest_repo,
+    _real_attestation,
+    _release_file,
+    _signed,
+    _write_rows,
+)
+
+LOANS = ("us", "statute", "2026-01-01-title-20")
+LOANS_NEXT = ("us", "statute", "2026-02-01-title-20-next")
+SIGNED_ACT = ("us", "statute", "2026-01-02-act-section-1")
+SIGNED_ACT_NEXT = ("us", "statute", "2026-02-02-act-section-1-next")
+ADDED = ("us", "statute", "2026-02-03-act-section-2")
+SECTION = "us/statute/20/1087"
+UNIT = SECTION + "/q/3"
+GRANTS = "us/statute/20/1070"
+NEXT_DOOR = "us/statute/20/1099"
+ACT_1 = "us/statute/public-law/119-99-section-1"
+ACT_2 = "us/statute/public-law/119-99-section-2"
+AMENDS = (
+    "Section 401(b)(1) of the Example Act of 1965 (20 U.S.C. 1070(b)(1)) is amended "
+    "by adding at the end the following: “(F) A student is not eligible.”"
+)
+TARGETS = {"document_type": "amendment_act", "amendment_target": GRANTS + "/b/1"}
+
+
+def _write(root, scope, texts):
+    folder = "sources/{}/{}/{}/".format(*scope)
+    _write_rows(
+        root,
+        scope,
+        [
+            # One source document per citation of an act, as the corpus has it.
+            {"citation_path": path, "source_path": f"{folder}{n}.xml", **row}
+            for n, (path, row) in enumerate(texts.items())
+        ],
+    )
+
+
+def _code(root, scope=LOANS, **changes):
+    texts = {
+        SECTION: "Terms of loans.",
+        UNIT: "(3) A borrower shall give other papers.",
+        GRANTS: "Grants.",
+        NEXT_DOOR: "Another section.",
+        **changes,
+    }
+    folder = "sources/{}/{}/{}/".format(*scope)
+    _write_rows(
+        root,
+        scope,
+        [
+            {
+                "citation_path": path,
+                "source_path": folder + "fixture-source.txt",
+                "body": body,
+            }
+            for path, body in texts.items()
+        ],
+    )
+
+
+def _first_act(body="A plan is added to section 1087."):
+    metadata = {"document_type": "amendment_act", "amendment_target": SECTION + "/q"}
+    return {ACT_1: {"body": body, "metadata": metadata}}
+
+
+def _second_act(body=AMENDS, path=ACT_2, **metadata):
+    return {path: {"body": body, "metadata": {**TARGETS, **metadata}}}
+
+
+def _verdict(
+    root, added, *, old=(LOANS, SIGNED_ACT), new=None, cited=(UNIT,), **options
+):
+    """The unit is signed in ``old``; the new release adds ``added``."""
+
+    _code(root)
+    _write(root, SIGNED_ACT, _first_act())
+    if added is not None:
+        _write(root, ADDED, added)
+    attestation = _real_attestation(root, list(old), UNIT)
+    a = _signed(root, "rel-a", list(old))
+    b = _signed(root, "rel-b", list(new or (*old, ADDED)))
+    keys = [TEST_RELEASE_PUBLIC_KEY]
+    views = {"view_a": corpus_view(root, a, keys), "view_b": corpus_view(root, b, keys)}
+    change = options.pop("change", None)
+    if change is not None:
+        views = change(views)
+    return classify_attestation_carry(
+        attestation, target=b, attested_releases=[a], cited_paths=cited, **views
+    )
+
+
+def _refused(verdict):
+    assert verdict.status in {CarryStatus.UNIT_CHANGED, CarryStatus.CONTEXT_CHANGED}
+    assert verdict.resolution_checked is True
+    assert verdict.added_amendment_documents == ()
+
+
+def test_an_added_act_on_another_section_carries_and_is_named(tmp_path):
+    verdict = _verdict(tmp_path, _second_act())
+    assert verdict.status is CarryStatus.CARRIED, verdict
+    assert verdict.resolution_checked is True
+    assert verdict.added_amendment_documents == (ACT_2,)
+
+
+def test_the_added_act_reaches_the_unit_and_the_whole_unit_differs(tmp_path):
+    """Without the rule this is a refusal: the encoder does get the act."""
+
+    def no_rule(views):
+        plain = dataclasses.replace(
+            views["view_b"], unit_with=None, amend_others_only=None
+        )
+        return {**views, "view_b": plain}
+
+    verdict = _verdict(tmp_path, _second_act(), change=no_rule)
+    _refused(verdict)
+    assert verdict.reasons == ("re-resolved unit object differs",)
+
+
+def test_a_unit_signed_without_any_act_carries_beside_an_added_one(tmp_path):
+    verdict = _verdict(tmp_path, _second_act(), old=(LOANS,))
+    assert verdict.status is CarryStatus.CARRIED, verdict
+    assert verdict.added_amendment_documents == (ACT_2,)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        UNIT,
+        UNIT + "/a",
+        SECTION,
+        SECTION + "/r",
+        "us/statute/20",
+        "us/statute/20/1070x",  # the release has no such section
+        [GRANTS, "20 U.S.C. 1087"],  # a name, not a citation path
+        [GRANTS, SECTION + "/a"],
+    ],
+)
+def test_a_target_that_is_not_surely_another_section_refuses(tmp_path, target):
+    _refused(_verdict(tmp_path, _second_act(amendment_target=target)))
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Section 1087 applies.",
+        "Section 1087(a) applies.",
+        "Sections 1085 through 1090 apply.",
+        "20 U.S.C. 1071 et seq. applies.",
+        "Part D of title IV of the Act applies.",
+        "The Example Act of 1965 is amended.",
+    ],
+)
+def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
+    _refused(_verdict(tmp_path, _second_act(body=f"{AMENDS} {words}")))
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"references_to": [UNIT]},
+        {"commencement_note": "It applies to loans under section 1087."},
+        {"amends": [GRANTS, SECTION]},
+        {"title": "Amendments of sections 1080 to 1090"},
+    ],
+)
+def test_metadata_that_names_the_section_refuses(tmp_path, metadata):
+    _refused(_verdict(tmp_path, _second_act(**metadata)))
+
+
+def test_an_act_on_a_section_that_the_module_cites_refuses(tmp_path):
+    cited = (UNIT, NEXT_DOOR)
+    act = _second_act()
+    assert _verdict(tmp_path, act, cited=cited).status is CarryStatus.CARRIED
+    _refused(_verdict(tmp_path, act, cited=(UNIT, GRANTS)))
+    _refused(_verdict(tmp_path, act, cited=(UNIT, GRANTS + "/b")))
+
+
+def test_one_added_act_on_the_unit_beside_a_harmless_one_refuses(tmp_path):
+    other = _second_act(path=ACT_2 + "/b", amendment_target=UNIT)
+    _refused(_verdict(tmp_path, {**_second_act(), **other}))
+
+
+def test_an_added_document_without_a_target_refuses(tmp_path):
+    """Also the commencement section that the added act names."""
+
+    when = "us/statute/public-law/119-99-section-9"
+
+    def with_commencement(views):
+        unit = views["view_b"].unit
+
+        def more(requested):
+            found = unit(requested)
+            act = found.amendment_documents[-1]
+            assert act.citation_path == ACT_2
+            start = dataclasses.replace(
+                act, citation_path=when, title="Start", metadata={}, body="At once."
+            )
+            return dataclasses.replace(
+                found, amendment_documents=(*found.amendment_documents, start)
+            )
+
+        return {**views, "view_b": dataclasses.replace(views["view_b"], unit=more)}
+
+    act = _second_act(commencement_citation_path=when)
+    assert _verdict(tmp_path, act).status is CarryStatus.CARRIED
+    _refused(_verdict(tmp_path, act, change=with_commencement))
+
+
+def test_an_act_that_the_attested_release_held_is_not_added(tmp_path):
+    """Its metadata changed, so that discovery finds it in the new release only."""
+
+    silent = {ACT_2: {"body": AMENDS, "metadata": {"title": "An act"}}}
+    held = ("us", "statute", "2026-01-04-act-section-2")
+    _write(tmp_path, held, silent)
+    verdict = _verdict(
+        tmp_path,
+        _second_act(),
+        old=(LOANS, SIGNED_ACT, held),
+        new=(LOANS, SIGNED_ACT, ADDED),
+    )
+    _refused(verdict)
+
+
+@pytest.mark.parametrize("body", ["The plan is struck.", None])
+def test_a_signed_act_that_changed_or_left_refuses(tmp_path, body):
+    new = [LOANS, ADDED]
+    if body:
+        _write(tmp_path, SIGNED_ACT_NEXT, _first_act(body))
+        new.append(SIGNED_ACT_NEXT)
+    _refused(_verdict(tmp_path, _second_act(), new=new))
+
+
+def test_a_changed_own_text_refuses(tmp_path):
+    _code(tmp_path, LOANS_NEXT, **{UNIT: "(3) A borrower may give other papers."})
+    verdict = _verdict(tmp_path, _second_act(), new=(LOANS_NEXT, SIGNED_ACT, ADDED))
+    _refused(verdict)
+    assert any("successor-text-differs" in reason for reason in verdict.reasons)
+
+
+def test_a_unit_whose_file_was_replaced_gets_no_exception(tmp_path):
+    """The same words in a new file: carried without the act, refused with it."""
+
+    _code(tmp_path, LOANS_NEXT)
+    new = (LOANS_NEXT, SIGNED_ACT)
+    assert _verdict(tmp_path, None, new=new).status is CarryStatus.CARRIED
+    _refused(_verdict(tmp_path, _second_act(), new=(*new, ADDED)))
+
+
+@pytest.mark.parametrize(
+    "change", [{"unit_digest": "0" * 64}, {"amendment_context": "another request"}]
+)
+def test_any_other_change_of_the_unit_refuses(tmp_path, change):
+    def other(views):
+        unit_with = views["view_b"].unit_with
+        plain = dataclasses.replace(
+            views["view_b"],
+            unit_with=lambda *args: dataclasses.replace(unit_with(*args), **change),
+        )
+        return {**views, "view_b": plain}
+
+    _refused(_verdict(tmp_path, _second_act(), change=other))
+
+
+def test_the_command_names_the_added_act(tmp_path, capsys):
+    _code(tmp_path)
+    _write(tmp_path, SIGNED_ACT, _first_act())
+    _write(tmp_path, ADDED, _second_act())
+    old, new = [LOANS, SIGNED_ACT], [LOANS, SIGNED_ACT, ADDED]
+    attestation = _real_attestation(tmp_path, old, UNIT)
+    repo = _manifest_repo(tmp_path, {})
+    module = (
+        "format: rulespec/v1\nmodule:\n  source_verification:\n"
+        f"    corpus_citation_path: {UNIT}\nrules: []\n"
+    ).encode()
+    applied = _bind(repo, "us/statutes/20/1087/q/3.yaml", module)
+    path = repo / ".axiom/encoding-manifests/us/statutes/20/1087/q/3.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"applied_files": [applied], "source_attestation": attestation})
+    )
+    command = [
+        f"--rulespec-repo={repo}",
+        f"--corpus-path={tmp_path}",
+        f"--from-release={_release_file(tmp_path, _signed(tmp_path, 'rel-a', old))}",
+        f"--to-release={_release_file(tmp_path, _signed(tmp_path, 'rel-b', new))}",
+        f"--public-key={TEST_RELEASE_PUBLIC_KEY}",
+    ]
+    assert carry.run_corpus_attestation_carry(command) == 0
+    assert f"\tadded_amendment_document: {ACT_2}" in capsys.readouterr().out
+    assert carry.run_corpus_attestation_carry([*command, "--json"]) == 0
+    (row,) = json.loads(capsys.readouterr().out)["manifests"]
+    assert row["added_amendment_documents"] == [ACT_2]

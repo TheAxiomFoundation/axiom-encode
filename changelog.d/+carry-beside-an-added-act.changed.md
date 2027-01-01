@@ -1,0 +1,1 @@
+The corpus attestation carry leaves an amending act out of the comparison when the new release adds it, and when the act amends and names other sections of the U.S. Code only. The signed file's own text and all documents that it was signed with must stay the same.

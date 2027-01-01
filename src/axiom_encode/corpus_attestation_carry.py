@@ -48,7 +48,8 @@ release objects' signatures, and from them:
    route, same text, same rows in artifacts byte-identical in both); the
    unit's A resolution equals the manifest's attestation; the unit's amendment
    context (documents and request) is absent in both or identical in both, and
-   every amendment document resolves identically; and no row of an unchanged
+   every amendment document resolves identically (B may add one kind of
+   document, rule 7); and no row of an unchanged
    closed-pair artifact or of a successor file (rule 5) names another scope
    that only one of the two releases has (a dormant row: only a release that
    lists the scope reads it).
@@ -97,6 +98,23 @@ release objects' signatures, and from them:
    ends the chain), and the protected base commit holds the manifest byte for
    byte. Rules 1 to 5 then apply between R and B unchanged.
 
+7. Added act on another section (rule 4 required, U.S. Code units only,
+   ``_without_added_acts``): discovery gives an act that amends one section of
+   a title to every unit of that title, so a release that adds such an act
+   changes the amendment context of units that the act says nothing about. The
+   added document is left out of the comparison only when A holds no row at its
+   citation; the unit's provisions file stays; B has every document of A, byte
+   for byte and in A's order; the document declares a target, each target that
+   it declares is in another section than the unit and than every section of
+   the Code that the module cites or looks up for its imports; and neither its
+   text nor its metadata names one of these sections, a range that holds one,
+   or a part of the Code without a section
+   (``amendment_reach.amend_other_provisions_only``).
+   Everything else that the resolver gives for the unit must be equal. An added
+   document without a target of its own, as a commencement section is, gets no
+   such exception. The verdict lists what was left out
+   (``added_amendment_documents``).
+
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
 rules 1 to 3 only: it does not compare the unit object, the derived probe
@@ -134,7 +152,7 @@ import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -266,6 +284,8 @@ class ResolvedUnitEvidence:
     # The same digest with the row's location in its own provisions file also
     # masked (``relocated_unit_object_digest``); None when unknown.
     relocated_unit_digest: str | None = None
+    # The discovered amendment documents themselves, in the encoder's order.
+    amendment_documents: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -295,6 +315,11 @@ class CorpusView:
     # ``_row_links`` of one provisions file; None when unknown: then only the
     # steps of a path show which row stands above another.
     row_links: Callable[[str], Mapping[str, frozenset[str]]] | None = None
+    # Rule 7: the unit as it would be with these amendment documents only, and
+    # ``amend_other_provisions_only`` for these documents and a citation; None
+    # when unknown: then no added document is left out.
+    unit_with: Callable[[str, tuple[Any, ...]], ResolvedUnitEvidence] | None = None
+    amend_others_only: Callable[[tuple[Any, ...], str], bool] | None = None
 
 
 class UnverifiableReference(ValueError):
@@ -329,6 +354,9 @@ class CarryVerdict:
     # rows above a cited text, that carried from a successor of its own file
     # (rule 5); empty for a refusal.
     cited_successor_files: tuple[tuple[str, str], ...] = ()
+    # Citations of the acts on other sections that only the new release gives
+    # to the unit (rule 7); empty for a refusal.
+    added_amendment_documents: tuple[str, ...] = ()
 
 
 class SuccessorRefusal(str, Enum):
@@ -656,6 +684,58 @@ def _probe(view: CorpusView, path: str) -> tuple[object, ...]:
     return (resolved, status)
 
 
+def _without_added_acts(
+    requested: str,
+    unit_a: ResolvedUnitEvidence,
+    unit_b: ResolvedUnitEvidence,
+    *,
+    references: Iterable[str],
+    view_a: CorpusView,
+    view_b: CorpusView,
+) -> tuple[ResolvedUnitEvidence, tuple[str, ...]] | None:
+    """Rule 7: B's unit without the acts on other sections that B adds.
+
+    Returns that unit and the citations of the acts, or None when B adds no
+    document or one that the rule doesn't leave out. The caller still compares
+    the whole unit, so a document of A that changed, left or moved refuses.
+    """
+
+    from axiom_encode.harness.evals import _amendment_provision_targets
+
+    if view_b.unit_with is None or view_b.amend_others_only is None:
+        return None
+
+    def exact(document: object) -> str:
+        return json.dumps(_plain(document), sort_keys=True, default=repr)
+
+    signed = [exact(document) for document in unit_a.amendment_documents]
+    kept = [d for d in unit_b.amendment_documents if exact(d) in signed]
+    added = tuple(d for d in unit_b.amendment_documents if exact(d) not in signed)
+    if not added:
+        return None
+    for document in added:
+        if not any(_amendment_provision_targets(document.metadata)):
+            return None
+        try:
+            view_a.citation(document.citation_path)
+        except CitationNotFound:
+            continue
+        except ValueError:
+            return None
+        return None
+    # The sections of the Code that the module reads; an act can't amend other
+    # texts (a public law, a regulation) as a section of the Code.
+    sections = {requested} | {
+        path for path in references if re.match(r"us/statute/\d", path, re.I)
+    }
+    if not all(view_b.amend_others_only(added, path) for path in sorted(sections)):
+        return None
+    return (
+        view_b.unit_with(requested, tuple(kept)),
+        tuple(sorted(document.citation_path for document in added)),
+    )
+
+
 def classify_attestation_carry(
     attestation: Mapping[str, Any],
     *,
@@ -862,6 +942,7 @@ def classify_attestation_carry(
             f"requested citation does not resolve in the new release: {exc}",
         )
     successor: _SuccessorPair | None = None
+    added_acts: tuple[str, ...] = ()
     if unit_left:
         found = _successor_pair(
             unit_a,
@@ -882,6 +963,16 @@ def classify_attestation_carry(
         if changed_reasons:
             return checked(CarryStatus.UNIT_CHANGED, *changed_reasons)
     else:
+        without = _without_added_acts(
+            requested,
+            unit_a,
+            unit_b,
+            references=(*cited_paths, *dependency_paths),
+            view_a=view_a,
+            view_b=view_b,
+        )
+        if without is not None:
+            unit_b, added_acts = without
         expected = _without_identity(unit_a.attestation)
         actual = _without_identity(unit_b.attestation)
         changed = sorted(
@@ -1116,6 +1207,7 @@ def classify_attestation_carry(
         cited_successor_files=tuple(
             (pair.a_file[0], pair.b_file[0]) for pair in cited_successors
         ),
+        added_amendment_documents=added_acts,
     )
 
 
@@ -2465,11 +2557,18 @@ def _view_of(local: Any) -> CorpusView:
         CorpusSourceNotFoundError,
         resolve_local_corpus_source,
     )
+    from axiom_encode.harness.amendment_reach import amend_other_provisions_only
     from axiom_encode.harness.evals import resolve_corpus_source_unit
 
     @functools.cache
     def unit(requested: str) -> ResolvedUnitEvidence:
+        return _evidence(requested, resolve_corpus_source_unit(requested, local))
+
+    def unit_with(requested: str, documents: tuple[Any, ...]) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
+        return _evidence(requested, replace(resolved, amendment_documents=documents))
+
+    def _evidence(requested: str, resolved: Any) -> ResolvedUnitEvidence:
         body = resolved.body.replace("\r\n", "\n").replace("\r", "\n")
         documents = tuple(resolved.amendment_documents)
         return ResolvedUnitEvidence(
@@ -2491,6 +2590,7 @@ def _view_of(local: Any) -> CorpusView:
             repealed=_repealed(requested),
             unit_digest=unit_object_digest(resolved),
             relocated_unit_digest=_relocated_digest(resolved),
+            amendment_documents=documents,
         )
 
     def _relocated_digest(resolved: Any) -> str | None:
@@ -2594,6 +2694,10 @@ def _view_of(local: Any) -> CorpusView:
         repealed=_repealed,
         row_records=row_records,
         row_links=row_links,
+        unit_with=unit_with,
+        amend_others_only=lambda documents, path: amend_other_provisions_only(
+            documents, path, local
+        ),
     )
 
 
@@ -2743,6 +2847,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 "cited_successor_files": [
                     list(pair) for pair in verdict.cited_successor_files
                 ],
+                "added_amendment_documents": list(verdict.added_amendment_documents),
                 "cited_paths": len(entry.cited_paths),
                 "dependency_paths": len(entry.dependency_paths),
                 "reasons": list(verdict.reasons),
@@ -2777,6 +2882,10 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 + "".join(
                     f"\tcited_successor_file: {new_file}"
                     for _old_file, new_file in row["cited_successor_files"]
+                )
+                + "".join(
+                    f"\tadded_amendment_document: {citation}"
+                    for citation in row["added_amendment_documents"]
                 )
                 + reason
             )
