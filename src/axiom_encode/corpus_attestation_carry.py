@@ -7,7 +7,7 @@ new release serves the same source bytes. This module answers, per manifest,
 whether a weaker statement still holds after the move:
 
     everything the corpus resolver supplied for the unit (the unit object,
-    including amendment discovery), every reference that validation resolves
+    including amendment discovery, apart from the acts of rule 7), every reference that validation resolves
     for the module (route, text and files), the probe paths and the
     execution adapters' fixed rows are byte-identical in the new release B
     and resolve there as they did in the attested release A.
@@ -50,7 +50,8 @@ release objects' signatures, and from them:
    (``surrounding_context.page_blocks``) have the same numbers, headings and
    text in both, however long the page is; the unit's amendment
    context (documents and request) is absent in both or identical in both, and
-   every amendment document resolves identically; and no row of an unchanged
+   every amendment document resolves identically (B may add one kind of
+   document, rule 7); and no row of an unchanged
    closed-pair artifact or of a successor file (rule 5) names another scope
    that only one of the two releases has (a dormant row: only a release that
    lists the scope reads it).
@@ -92,7 +93,48 @@ release objects' signatures, and from them:
    digests (``corpus_selector_lineage``; description prose only, the
    lineage baseline file is not read, so a succession recorded only there
    ends the chain), and the protected base commit holds the manifest byte for
-   byte. Rules 1 to 5 then apply between R and B unchanged.
+   byte. Rules 1 to 5 and 7 then apply between R and B unchanged.
+
+7. Added act on another section (rule 4 required, U.S. Code units only,
+   ``_without_added_acts``): discovery gives an act that amends one section of
+   a title to every unit of that title, so a release that adds such an act
+   changes the amendment context of units that the act says nothing about. The
+   added document is left out of the comparison only when
+
+   - A holds no row at its citation, and the unit's provisions file stays;
+   - it declares a target, each one is in a section of the Code other than that
+     of the unit and those that the module cites or looks up for imports, and its
+     text prints the Code number of every target;
+   - neither its text nor its metadata name one of these sections or a range
+     that holds one (``amendment_reach.amend_other_provisions_only``);
+   - its text, the heading of its row and its metadata name no other law in one
+     of the forms of ``_names_more_than_its_targets``: 20 U.S.C. 1087e is also
+     section 455 of its act, and a title or an act as a whole holds it too. Its
+     metadata may hold the path of another section of the Code;
+   - no row that B adds, in any set and also when discovery gives it to no unit,
+     names what the module reads in a field: the number of the unit's section,
+     that of a section of the Code or of a federal rule that the module cites or
+     looks up for imports, the path of another such text or, as a value of its
+     own, of what holds it, or the path of an act that the unit was signed with
+     (``_new_rows_name``). A page may name its own document. A row that A held
+     counts when the field had not the same words with the name;
+   - no act that B adds, this one too, has the number of a section that one of
+     these texts names, or a closed range that holds one of all these sections;
+     and no target lies in a range of sections named there;
+   - no row that B adds stands at a section that one of these texts names, when
+     the words of that section differ: 20 U.S.C. 1087e(q)(4)(A) takes its income
+     from section 62 of title 26. A name in the text of a signed act does not
+     count here when the section of the unit prints it too: section 82001(d) of
+     Pub. L. 119-21 quotes all of subsection (q), and a module cites it for one
+     paragraph. A defined term is not followed to its definition.
+
+   Everything else that the resolver gives for the unit, with every document
+   of A, must be equal. An added document without a target of its own, as a
+   commencement section is, gets no such exception. A number is read wherever it
+   stands, so a year or an amount with the number of a section refuses as well.
+   An act that changes the law of the unit without one of these names is not
+   found. The dry run and the guard's report list what was left out, the report
+   also for a manifest that names neither pin.
 
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
@@ -128,6 +170,7 @@ import os
 import re
 import sys
 import tomllib
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -263,6 +306,8 @@ class ResolvedUnitEvidence:
     # The same digest with the row's location in its own provisions file also
     # masked (``relocated_unit_object_digest``); None when unknown.
     relocated_unit_digest: str | None = None
+    # The discovered amendment documents themselves, in the encoder's order.
+    amendment_documents: tuple[Any, ...] = ()
     # The other blocks of the unit's manual page in page order: each path with
     # the digest of its heading and text. Empty when there are none, None when
     # not read.
@@ -296,6 +341,13 @@ class CorpusView:
     # ``_row_links`` of one provisions file; None when unknown: then only the
     # steps of a path show which row stands above another.
     row_links: Callable[[str], Mapping[str, frozenset[str]]] | None = None
+    # Rule 7: the unit as it would be with these amendment documents only, and
+    # ``amend_other_provisions_only`` for these documents and a citation; None
+    # when unknown: then no added document is left out.
+    unit_with: Callable[[str, tuple[Any, ...]], ResolvedUnitEvidence] | None = None
+    amend_others_only: Callable[[tuple[Any, ...], str], bool] | None = None
+    # The text that a citation resolves to (rule 7); None when unknown.
+    text: Callable[[str], str] | None = None
 
 
 class UnverifiableReference(ValueError):
@@ -329,6 +381,9 @@ class CarryVerdict:
     # (attested file, successor file) of every citation that carried from a
     # successor of its own file (rule 5); empty for a refusal.
     cited_successor_files: tuple[tuple[str, str], ...] = ()
+    # Citations of the acts on other sections that only the new release gives
+    # to the unit (rule 7); empty for a refusal.
+    added_amendment_documents: tuple[str, ...] = ()
 
 
 class SuccessorRefusal(str, Enum):
@@ -656,6 +711,547 @@ def _probe(view: CorpusView, path: str) -> tuple[object, ...]:
     return (resolved, status)
 
 
+_CODE_SECTION_PATH = re.compile(r"us/statute/(\d+[a-z]?)/(\d[\w-]*)(?:/\w+)*", re.I)
+_LAW_WORD = re.compile(
+    r"§|\b(?:sec(?:tion)?|(?:sub)?(?:tit(?:le)?|ch(?:ap(?:ter)?)?|p(?:ar)?t)|div(?:ision)?"
+    r"|art(?:icle)?|act|code|law|statute|u\.?\s*s\.?\s*c)s?\b",
+    re.I,
+)
+_LIST_MARK = r"(?:\s*\((?:\d{1,2}|[a-z]{1,2}|[ivxl]{1,6})\))"
+_DATE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|September|October"
+    r"|November|December)\s+\d{1,2},\s+\d{4}\b"
+    r"|\b(?:fiscal|calendar|academic|award)\s+years?\s+\d{4}\b|\b\d{4}-\d\d-\d\d\b",
+    re.I,
+)
+
+
+def _has_hidden_signs(text: str) -> bool:
+    """Whether a text has a sign that does not show, or another form of a plain one.
+
+    A soft hyphen can part a word, and a full-width letter is not read as one.
+    """
+
+    signs = "".join(text.split())
+    return unicodedata.normalize("NFKC", signs) != signs or any(
+        unicodedata.category(sign) == "Cf" for sign in signs
+    )
+
+
+def _names_more_than_its_targets(document: Any, heading: object) -> bool:
+    """Rule 7: whether an act can name a law besides the sections that it targets.
+
+    Its text has to print the Code number of every target.
+
+    Only known forms are read: a section of a named act with the Code number of
+    a target beside it ("section 401(b)(1) of the Higher Education Act of 1965 (20
+    U.S.C. 1070a(b)(1))"), a date and the mark of a list. In the metadata, these
+    are also the act's own number and section, a target's Code number, an address
+    and a path of a section of the Code, which ``amendment_reach`` reads. Any
+    other number, any word of ``_LAW_WORD`` and any hidden sign counts as a yes.
+    ``heading`` is that of the act's row, read as the metadata are: the encoder
+    does not get it when the metadata give a title.
+    A name without such a word ("the loan program", "subsection (q)", "the
+    schedule") is not seen.
+    """
+
+    from axiom_encode.harness.amendment_reach import _DASHES, _leaves
+    from axiom_encode.harness.evals import _AMENDMENT_TARGET_KEYS
+
+    # Volume and pages of the act in print are numbers of no law.
+    printed = re.compile(r"\{'pages': \[[\d, ]*\], 'volume': \d+\}")
+    fields = {
+        key: value
+        for key, value in document.metadata.items()
+        if key != "statutes_at_large"
+        or not isinstance(value, dict)
+        or not printed.fullmatch(str(dict(sorted(value.items()))))
+    }
+    leaves = [
+        (declared, " ".join(str(value).translate(_DASHES).split()))
+        for declared, value in (
+            *_leaves(fields, _AMENDMENT_TARGET_KEYS),
+            (False, heading),
+        )
+    ]
+    body = " ".join(document.body.translate(_DASHES).split())
+    if any(map(_has_hidden_signs, [body, *(text for _, text in leaves)])):
+        return True
+    targets = [_CODE_SECTION_PATH.fullmatch(text) for is_one, text in leaves if is_one]
+    if not targets or None in targets:
+        return True
+    code_numbers = {
+        rf"{re.escape(t[1])}\s+U\.?S\.?C\.?\s+{re.escape(t[2])}" for t in targets
+    }
+    if not all(
+        re.search(rf"(?<![\w.-]){number}(?![\w-])", body, re.I)
+        for number in code_numbers
+    ):
+        return True
+    numbers = "|".join(sorted(code_numbers))
+    section_of_act = re.compile(
+        rf"\bsection\s+\d\w*(?:-\w+)?{_LIST_MARK}*(?:\s+of\s+the\s+([A-Z][A-Za-z ,'’-]{{1,120}}?)"
+        rf"\s+Act(?:\s+of\s+\d{{4}})?)?\s+\((?:{numbers}){_LIST_MARK}*\)",
+        re.I,
+    )
+
+    def cut(match: re.Match[str]) -> str:
+        return match[0] if _LAW_WORD.search(match[1] or "") else " "
+
+    def speaks(text: str) -> bool:
+        text = re.sub(rf"(?<!\w){_LIST_MARK}", " ", _DATE.sub(" ", text))
+        # A word can be parted at the end of a line: "ti- tle".
+        joined = re.sub(r"(?<=\w)-\s+(?=\w)", "", text)
+        return bool(
+            re.search(r"\d", text) or _LAW_WORD.search(text) or _LAW_WORD.search(joined)
+        )
+
+    if speaks(section_of_act.sub(cut, body)):
+        return True
+    act = re.fullmatch(
+        r"(us/statute/public-law/(\d+-\d+))-section-(\w+)(?:/\w+)*",
+        document.citation_path,
+    )
+    known = [rf"(?:{numbers}){_LIST_MARK}*"]
+    if act:
+        known += [
+            rf"{re.escape(act[1])}(?:-section-{act[3]}(?:/\w+)*)?",
+            rf"(?:Public Law |Pub\. ?L\. )?{re.escape(act[2])}",
+            rf"(?:section |§ ?)?{act[3]}{_LIST_MARK}*",
+        ]
+    own = re.compile(rf"(?<![\w/-])(?:{'|'.join(known)})(?![\w(/-])", re.I)
+    # One lower-case word is the name of a field or of a kind; "b/2" is a place
+    # in the act.
+    skip = re.compile(
+        rf"(?-i:[a-z_]+|[a-z](?:/\w{{1,5}})+|https?://\S+)|{_CODE_SECTION_PATH.pattern}",
+        re.I,
+    )
+    return any(
+        speaks(own.sub(" ", section_of_act.sub(cut, text)))
+        for _, text in leaves
+        if not skip.fullmatch(text)
+    )
+
+
+def _number_of(path: str) -> str:
+    """The number of a section of the Code ("1098e") or of a federal rule
+    ("685.209"); no number for another text."""
+
+    path = _shown(path)
+    code = _CODE_SECTION_PATH.fullmatch(path)
+    rule = re.fullmatch(r"us/regulation/\d+[\w-]*/(\d+)/(\d[\w-]*)(?:/.+)?", path, re.I)
+    number = code[2] if code else f"{rule[1]}.{rule[2]}" if rule else ""
+    return number.casefold()
+
+
+_NUMBER = r"\d+(?:\.\d+)*[0-9A-Za-z]*(?:-\d+[0-9A-Za-z]*)*"
+# The sections in "sections 1078, 1087e(q), or 1098e", "20 U.S.C. 1070 to 1087" and
+# "section 1071 of this title or 1070 of this title", without what is in brackets.
+_TO = r"(?:through|thru|to)\b"
+_JOINT = (
+    r"(?:\s+notes?\b)?(?:"
+    rf"(?:\s*(?:[,;/&-]|\b(?:and|n?or|but\s+not|including)\b|\b{_TO}))+"
+    r"|\s+of\s+(?:(?:this|such|that|the)\s+(?:title|Code|Act)|title\s+\d+)"
+    rf"(?:\s*,?\s*\b(?:and/or\b|n?or\b|and\b|{_TO})|\s*,(?=\s*\d[\w-]*\s+of\b))"
+    r")\s*(?:§+\s*|sections?\s+)?"
+)
+_SECTIONS = re.compile(
+    r"(?:§+|\bsec(?:tion|t)?s?\b\.?|\bU\.?\s*S\.?\s*(?:Code\b|C\.?(?:\s*A\.?)?))"
+    rf"\s*(?:§+|sections?\b)?\s*({_NUMBER}(?:{_JOINT}{_NUMBER})*)"
+    r"(\s*,?\s*et\.?\s+seq)?",
+    re.I,
+)
+_LETTERED_NUMBER = re.compile(
+    r"(?<![\w.$])(?!\d+(?:st|nd|rd|th)\b)\d+[A-Za-z]{1,3}(?:-\d+[A-Za-z]{0,3})*(?![\w])"
+)
+
+
+def _shown(value: object) -> str:
+    """A text without signs that do not show, and with plain letters and dashes."""
+
+    from axiom_encode.harness.amendment_reach import _DASHES
+
+    text = str(value)
+    if text.isascii():
+        return text
+    # A raised number ("1087²") and a space without width are no part of a word.
+    text = "".join(
+        " " if unicodedata.category(sign) == "No" or sign == "\u200b" else sign
+        for sign in text
+    )
+    return "".join(
+        sign
+        for sign in unicodedata.normalize("NFKC", text)
+        if unicodedata.category(sign) != "Cf"
+    ).translate(_DASHES)
+
+
+def _sections_named(text: str) -> tuple[set[str], list[tuple[int, int | None]]]:
+    """The numbers of the sections that a text names, and its ranges of them.
+
+    A number with a letter ("1098e") counts wherever it stands, a plain one only
+    after a word or a sign for a section. "1381 et seq." is a range without an end.
+    """
+
+    from axiom_encode.harness.amendment_reach import _RANGE
+
+    text = _shown(text)
+    numbers = set(_LETTERED_NUMBER.findall(text))
+    # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070" are read
+    # without what is in the brackets, and each bracket for itself without those in
+    # it: "(as defined in section 62(a))". Then "1071 (or 1070)" without the signs,
+    # but not the mark of a list: "section 1071; (2) other pay".
+    marks = r"\((?:\d{1,2}|[A-Za-z]{1,5})\)"
+    texts = [re.sub(r"[()]", " ", re.sub(marks, " ", text))]
+    while True:
+        texts += re.findall(r"\(([^()]*)\)", text)
+        outer = re.sub(r"\([^()]*\)", " ", text)
+        if outer == text:
+            break
+        text = outer
+    texts.append(text)
+    ranges: list[tuple[int, int | None]] = []
+    for match in (match for part in texts for match in _SECTIONS.finditer(part)):
+        listed = re.sub(r"(?i)title\s+\d+", "", match[1])
+        found = re.findall(_NUMBER, listed)
+        numbers.update(found)
+        for first, gap, last in zip(
+            found, re.split(_NUMBER, listed)[1:], found[1:], strict=False
+        ):
+            if re.search(rf"-|\b{_TO}", gap, re.I):
+                ends = (int(re.match(r"\d+", n).group()) for n in (first, last))
+                ranges.append(tuple(ends))
+        for first, last in _RANGE.findall(match[1]):
+            # "1060-80" ends in 1080.
+            ranges.append((int(first), int(first[: -len(last)] + last)))
+        if match[2]:
+            ranges.append((int(re.match(r"\d+", found[-1]).group()), None))
+    return {number.casefold() for number in numbers}, ranges
+
+
+_CHANGES_A_LAW = re.compile(r"(?:amend(?:s|ed|ment)|chang(?:es|ed)_|repeal)\w*", re.I)
+
+
+def _is_act(row: Mapping[str, Any]) -> bool:
+    """Whether a row is an act or has a field for an amendment that it makes.
+
+    An act is a statute without the number of a title ("us/statute/public-law/...",
+    ".../bills/..."). Such fields are "amends", "target_act", "repeals" and
+    "changes_other_sections". A section of the Code with a "later_amendment_note"
+    is no act.
+    """
+
+    from axiom_encode.harness import evals
+
+    def fields(value: object) -> Iterator[str]:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                yield str(key).replace("-", "_")
+                yield from fields(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                yield from fields(item)
+
+    metadata = row.get("metadata") or {}
+    return bool(
+        re.match(r"us/statute/(?!\d)", str(row.get("citation_path")), re.I)
+        or "amendment" in str(metadata.get("document_type")).casefold()
+        or any(
+            _CHANGES_A_LAW.fullmatch(field)
+            or field.casefold() in evals._AMENDMENT_TARGET_KEYS
+            for field in fields(metadata)
+        )
+    )
+
+
+def _places(value: object, place: str = "") -> Iterator[tuple[str, str]]:
+    """Each value and each key of a row, with the fields that hold it."""
+
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield place, _shown(key)
+            yield from _places(item, f"{place}/{key}")
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _places(item, place)
+    else:
+        yield place, _shown(value)
+
+
+@dataclass(frozen=True)
+class _ReadNames:
+    """Rule 7: how a row can name what the module reads."""
+
+    read: re.Pattern[str]
+    """The section of the unit, of each reference, and the path of other texts."""
+    named: re.Pattern[str] | None
+    """The sections that the texts of these name."""
+    above: frozenset[str]
+    """The documents and parts that hold a text outside the Code."""
+    numbers: frozenset[str]
+    """The numbers of ``read`` and ``named``."""
+    ranges: tuple[tuple[int, int | None], ...]
+    """The ranges of sections that the texts name."""
+    named_numbers: frozenset[str]
+    named_ranges: tuple[tuple[int, int | None], ...]
+    """Those without what a signed act only quotes: a name that the section of the
+    unit prints too. What the unit reads of it is in its own and cited texts."""
+
+    def names(self, number: str) -> bool:
+        """Whether the texts name a section for the unit, also in a range that has
+        an end."""
+
+        plain = re.match(r"\d+(?!\.)", number)
+        return number in self.named_numbers or any(
+            plain and last is not None and first <= int(plain[0]) <= last
+            for first, last in self.named_ranges
+        )
+
+
+def _new_rows_name(
+    names: _ReadNames,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    view_a: CorpusView,
+    view_b: CorpusView,
+) -> bool:
+    """Whether a row that B adds speaks about what the module reads.
+
+    Every row in a file that A does not hold is read, of every jurisdiction and
+    also when discovery gives it to no unit. No field of any of them may have a
+    name of ``names.read`` or, for a text outside the Code, name as a whole what
+    holds it. None of an act (``_is_act``) may have one of ``names.named`` or a
+    range that holds one of the sections. A row that A held too counts when a
+    field has a name that the same field did not have with the same words. A
+    section that the texts name for the unit (``names.names``) counts also when B
+    changes its words.
+    """
+
+    first_numbers = {int(re.match(r"\d+", n).group()) for n in names.numbers}
+
+    def spans(text: str) -> bool:
+        return any(
+            last is not None and any(first <= n <= last for n in first_numbers)
+            for first, last in _sections_named(text)[1]
+        )
+
+    def hits(view: CorpusView, files: Mapping[str, str], others: Mapping[str, str]):
+        for path, sha256 in files.items():
+            if others.get(path) == sha256:
+                continue
+            for record in view.row_records(path):
+                row = dict(record)
+                _relocate_row(row, path, sha256)
+                own = f"{row.get('citation_path')}/".casefold()
+                act = _is_act(row)
+                # A page names its own document, but an act on it changes it.
+                above = {
+                    name
+                    for name in names.above
+                    if act or not own.startswith(f"{name}/")
+                }
+                found = {
+                    (place, text)
+                    for place, text in set(_places(row))
+                    if names.read.search(text)
+                    or text.casefold().rstrip("/") in above
+                    or act
+                    and (names.named and names.named.search(text) or spans(text))
+                }
+                yield row, found
+
+    def words(text: object) -> str:
+        return re.sub(r"\s+", "", _shown(text))
+
+    def changed(citation: str, body: object) -> bool:
+        """Whether B has other words in this section, or this row has others.
+
+        A section that one of the releases cannot give raises a ValueError.
+        """
+
+        depth = 4 if _CODE_SECTION_PATH.fullmatch(citation) else 5
+        section = "/".join(citation.split("/")[:depth])
+        if section not in texts:
+            texts[section] = tuple(words(v.text(section)) for v in (view_a, view_b))
+        before, after = texts[section]
+        return before != after or words(body or "") not in after
+
+    texts: dict[str, tuple[str, ...]] = {}
+    added = []
+    for row, found in hits(view_b, new_files, old_files):
+        citation = str(row.get("citation_path"))
+        if names.names(_number_of(citation)) and changed(citation, row.get("body")):
+            return True
+        if found:
+            added.append((citation, found))
+    if not added:
+        return False
+    held: dict[str, set[tuple[str, str]]] = {}
+    for row, found in hits(view_a, old_files, new_files):
+        held.setdefault(str(row.get("citation_path")), set()).update(found)
+    return any(found - held.get(citation, set()) for citation, found in added)
+
+
+def _target_numbers(document: Any) -> list[int]:
+    """The number of the section of each target, without its letters."""
+
+    from axiom_encode.harness.amendment_reach import _leaves
+    from axiom_encode.harness.evals import _AMENDMENT_TARGET_KEYS
+
+    targets = (
+        _CODE_SECTION_PATH.fullmatch(str(value))
+        for declared, value in _leaves(document.metadata, _AMENDMENT_TARGET_KEYS)
+        if declared
+    )
+    return [int(re.match(r"\d+", target[2]).group()) for target in targets]
+
+
+def _names_of_what_is_read(
+    requested: str,
+    references: Iterable[str],
+    view: CorpusView,
+    documents: Iterable[str] = (),
+) -> _ReadNames:
+    """The names of the unit, its references and its signed ``documents``.
+
+    A section of the Code has its number, every other text its path; a federal rule
+    has also its number ("685.209", "1.402(a)-1").
+    """
+
+    numbers: set[str] = set()
+    rules: set[str] = set()
+    named: set[str] = set()
+    documents = set(documents)
+    paths: set[str] = set(documents)
+    named_numbers: set[str] = set()
+    named_ranges: list[tuple[int, int | None]] = []
+    above: set[str] = set()
+    ranges: list[tuple[int, int | None]] = []
+    for path in {requested, *references}:
+        number = _number_of(path)
+        if _CODE_SECTION_PATH.fullmatch(path):
+            numbers.add(number)
+        else:
+            paths.add(path)
+            parts = path.casefold().split("/")
+            above |= {"/".join(parts[:n]) for n in range(4, len(parts))}
+            if number:
+                rules.add(re.escape(number).replace(r"\-", r"[-()\s]*"))
+        try:
+            found, between = _sections_named(view.text(path))
+        except CitationNotFound:
+            continue
+        named |= found
+        ranges += between
+        if path in documents:
+            # 1087e prints all that section 82001(d) adds to it, and (q)(3) reads
+            # one paragraph. What 1087e does not print yet counts.
+            section = "/".join(requested.split("/")[:4])
+            printed, printed_ranges = _sections_named(view.text(section))
+            found = found - printed
+            between = [span for span in between if span not in printed_ranges]
+        named_numbers |= found
+        named_ranges += between
+
+    def pattern(numbers: Iterable[str], paths: Iterable[str] = ()) -> re.Pattern[str]:
+        parts = [rf"(?<!\d){number}(?![0-9A-Za-z])" for number in numbers]
+        parts += [rf"{re.escape(path)}(?![\w-])" for path in paths]
+        return re.compile("|".join(sorted(parts)), re.I)
+
+    named -= numbers
+    return _ReadNames(
+        read=pattern([*map(re.escape, numbers), *rules], paths),
+        named=pattern(map(re.escape, named)) if named else None,
+        above=frozenset(above),
+        numbers=frozenset(numbers | named),
+        ranges=tuple(ranges),
+        named_numbers=frozenset(named_numbers - numbers),
+        named_ranges=tuple(named_ranges),
+    )
+
+
+def _without_added_acts(
+    requested: str,
+    unit_a: ResolvedUnitEvidence,
+    unit_b: ResolvedUnitEvidence,
+    *,
+    old_files: Mapping[str, str],
+    new_files: Mapping[str, str],
+    references: Iterable[str],
+    view_a: CorpusView,
+    view_b: CorpusView,
+) -> tuple[ResolvedUnitEvidence, tuple[str, ...]] | None:
+    """Rule 7: B's unit without the acts on other sections that B adds.
+
+    Returns that unit and the citations of the acts, or None when B adds no
+    document or one that the rule doesn't leave out. The caller still compares
+    the whole unit, so a document of A that changed, left or moved refuses.
+    """
+
+    references = tuple(references)
+    if (
+        view_b.unit_with is None
+        or view_b.amend_others_only is None
+        or view_a.text is None
+        or view_a.row_records is None
+        or view_b.row_records is None
+    ):
+        return None
+
+    def exact(document: object) -> str:
+        return json.dumps(_plain(document), sort_keys=True, default=repr)
+
+    signed = [exact(document) for document in unit_a.amendment_documents]
+    kept = [d for d in unit_b.amendment_documents if exact(d) in signed]
+    added = tuple(d for d in unit_b.amendment_documents if exact(d) not in signed)
+    for document in added:
+        try:
+            view_a.citation(document.citation_path)
+        except CitationNotFound:
+            continue
+        except ValueError:
+            return None
+        return None
+    # The sections of the Code that the module reads; an act can't amend other
+    # texts (a public law, a regulation) as a section of the Code.
+    sections = {requested} | {
+        path for path in references if re.match(r"us/statute/\d", path, re.I)
+    }
+    if not all(view_b.amend_others_only(added, path) for path in sorted(sections)):
+        return None
+    try:
+        names = _names_of_what_is_read(
+            requested,
+            references,
+            view_a,
+            [document.citation_path for document in unit_a.amendment_documents],
+        )
+        for document in added:
+            # One row, or a ValueError: the heading is not in the document.
+            [(path, _sha256)] = view_b.citation(document.citation_path).files
+            [heading] = [
+                row.get("heading")
+                for row in view_b.row_records(path)
+                if row.get("citation_path") == document.citation_path
+            ]
+            if _names_more_than_its_targets(document, heading):
+                return None
+            if any(
+                first <= number and (last is None or number <= last)
+                for number in _target_numbers(document)
+                for first, last in names.ranges
+            ):
+                return None
+        if _new_rows_name(names, old_files, new_files, view_a, view_b):
+            return None
+    except (OSError, ValueError):
+        return None
+    return (
+        view_b.unit_with(requested, tuple(kept)),
+        tuple(sorted(document.citation_path for document in added)),
+    )
+
+
 def classify_attestation_carry(
     attestation: Mapping[str, Any],
     *,
@@ -862,6 +1458,7 @@ def classify_attestation_carry(
             f"requested citation does not resolve in the new release: {exc}",
         )
     successor: _SuccessorPair | None = None
+    added_acts: tuple[str, ...] = ()
     if unit_left:
         found = _successor_pair(
             unit_a,
@@ -882,6 +1479,18 @@ def classify_attestation_carry(
         if changed_reasons:
             return checked(CarryStatus.UNIT_CHANGED, *changed_reasons)
     else:
+        without = _without_added_acts(
+            requested,
+            unit_a,
+            unit_b,
+            old_files=old_files,
+            new_files=new_files,
+            references=(*cited_paths, *dependency_paths),
+            view_a=view_a,
+            view_b=view_b,
+        )
+        if without is not None:
+            unit_b, added_acts = without
         expected = _without_identity(unit_a.attestation)
         actual = _without_identity(unit_b.attestation)
         changed = sorted(
@@ -1097,6 +1706,7 @@ def classify_attestation_carry(
         cited_successor_files=tuple(
             (pair.a_file[0], pair.b_file[0]) for pair in cited_successors
         ),
+        added_amendment_documents=added_acts,
     )
 
 
@@ -2354,12 +2964,19 @@ def _view_of(local: Any) -> CorpusView:
         iter_active_local_corpus_rows,
         resolve_local_corpus_source,
     )
+    from axiom_encode.harness.amendment_reach import amend_other_provisions_only
     from axiom_encode.harness.evals import resolve_corpus_source_unit
     from axiom_encode.harness.surrounding_context import page_blocks
 
     @functools.cache
     def unit(requested: str) -> ResolvedUnitEvidence:
+        return _evidence(requested, resolve_corpus_source_unit(requested, local))
+
+    def unit_with(requested: str, documents: tuple[Any, ...]) -> ResolvedUnitEvidence:
         resolved = resolve_corpus_source_unit(requested, local)
+        return _evidence(requested, replace(resolved, amendment_documents=documents))
+
+    def _evidence(requested: str, resolved: Any) -> ResolvedUnitEvidence:
         body = resolved.body.replace("\r\n", "\n").replace("\r", "\n")
         documents = tuple(resolved.amendment_documents)
         return ResolvedUnitEvidence(
@@ -2381,6 +2998,7 @@ def _view_of(local: Any) -> CorpusView:
             repealed=_repealed(requested),
             unit_digest=unit_object_digest(resolved),
             relocated_unit_digest=_relocated_digest(resolved),
+            amendment_documents=documents,
             page_blocks=_other_blocks(requested),
         )
 
@@ -2448,6 +3066,12 @@ def _view_of(local: Any) -> CorpusView:
             text_sha256=hashlib.sha256(source.body.encode("utf-8")).hexdigest(),
             repealed=_repealed(citation_path),
         )
+
+    def text(citation_path: str) -> str:
+        try:
+            return resolve_local_corpus_source(citation_path, local).body
+        except CorpusSourceNotFoundError as exc:
+            raise CitationNotFound(str(exc)) from exc
 
     @functools.cache
     def row_links(provision_file: str) -> Mapping[str, frozenset[str]]:
@@ -2518,6 +3142,11 @@ def _view_of(local: Any) -> CorpusView:
         repealed=_repealed,
         row_records=row_records,
         row_links=row_links,
+        unit_with=unit_with,
+        amend_others_only=lambda documents, path: amend_other_provisions_only(
+            documents, path, local
+        ),
+        text=text,
     )
 
 
@@ -2667,6 +3296,7 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 "cited_successor_files": [
                     list(pair) for pair in verdict.cited_successor_files
                 ],
+                "added_amendment_documents": list(verdict.added_amendment_documents),
                 "cited_paths": len(entry.cited_paths),
                 "dependency_paths": len(entry.dependency_paths),
                 "reasons": list(verdict.reasons),
@@ -2701,6 +3331,10 @@ def run_corpus_attestation_carry(argv: Sequence[str]) -> int:
                 + "".join(
                     f"\tcited_successor_file: {new_file}"
                     for _old_file, new_file in row["cited_successor_files"]
+                )
+                + "".join(
+                    f"\tadded_amendment_document: {citation}"
+                    for citation in row["added_amendment_documents"]
                 )
                 + reason
             )
@@ -3224,6 +3858,15 @@ def active_guard_carry(carry: GuardCarry | None) -> Iterator[None]:
         _ACTIVE_GUARD_CARRY.reset(token)
 
 
+def _report_added_acts(
+    carry: GuardCarry, manifest_label: str, verdict: CarryVerdict
+) -> None:
+    if verdict.added_amendment_documents:
+        carry.report.setdefault("left_out_added_acts", {})[manifest_label] = list(
+            verdict.added_amendment_documents
+        )
+
+
 def guard_carry_accepts(
     attestation: Mapping[str, Any],
     holder: Mapping[str, Any],
@@ -3321,6 +3964,7 @@ def guard_carry_accepts(
             carry.report.setdefault("carried_from_successor_file", {})[
                 manifest_label
             ] = verdict.successor_file
+        _report_added_acts(carry, manifest_label, verdict)
         if earlier_name is not None:
             carry.report.setdefault("carried_from_earlier_release", {})[
                 manifest_label
@@ -3350,7 +3994,7 @@ def guard_pin_move_issues(
     ):
         return []
     try:
-        reason = _pins_difference(carry, attestation, holder)
+        reason = _pins_difference(carry, attestation, holder, manifest_label)
     except Exception as exc:
         reason = f"the comparison failed: {type(exc).__name__}: {exc}"
     if reason is None:
@@ -3366,14 +4010,18 @@ def guard_pin_move_issues(
 
 
 def _pins_difference(
-    carry: GuardCarry, attestation: Mapping[str, Any], holder: Mapping[str, Any]
+    carry: GuardCarry,
+    attestation: Mapping[str, Any],
+    holder: Mapping[str, Any],
+    manifest_label: str,
 ) -> str | None:
     """Why a manifest's texts are not shown equal at both pins; None when they are.
 
     The base pin's own resolution of the manifest's unit is classified against
     the new pin, with every reference of the manifest's files as the head
     commit holds them. The release that the manifest names is not read. The
-    waiver ledger cites nothing and is left out.
+    waiver ledger cites nothing and is left out. The report names each act that
+    the comparison left out (rule 7).
     """
 
     if carry.view_a is None:
@@ -3412,6 +4060,7 @@ def _pins_difference(
         probe_paths=tuple(sorted(probes)),
     )
     if verdict.status is CarryStatus.CARRIED and verdict.resolution_checked is True:
+        _report_added_acts(carry, manifest_label, verdict)
         return None
     return f"{verdict.status.value}: {'; '.join(verdict.reasons)}"
 
@@ -3447,6 +4096,12 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
         lines.extend(
             f"- not carried ({status}) {label}"
             for label, status in sorted(refused.items())
+        )
+        lines.extend(
+            f"- added act left out of the comparison {', '.join(acts)}: {label}"
+            for label, acts in sorted(
+                dict(report.get("left_out_added_acts", {})).items()
+            )
         )
         lines.extend(
             f"- carried from earlier release {release}: {label}"
