@@ -2308,6 +2308,7 @@ Review the file holistically for:
 12. **Subject-to qualification placeholders**: When a slice says `Subject to paragraphs ...` and the cited provisions are not available in the workspace, paragraph-specific local inputs can be acceptable for an isolated slice artifact so long as they preserve the cited paragraph numbers and the branch-specific legal effect. Prefer imports when available, but do not fail solely because the file cannot import unavailable cited paragraphs.
 13. **Reasons**: Non-blocking: a `reading` (alternatives too), `basis`, `reason`, summary or description resting on a drafting note, instruction or review, not the law.
 14. **Amounts for each group**: Where a yes/no or a category chooses between printed amounts, look up in the source which amount belongs to which, and name each pair in `reasoning`.
+15. **Two such things**: Where the source decides about something that one person or household can have more than once in the period, for example a payment, a bill or an asset, test the module with two such things: one that meets the condition and one that does not. It is a blocking defect when one input value or one result of the person or household has to answer for both, so that one of the two comes out wrong. Name the two things and the wrong result. It is no defect when the source states the condition of the person or household, when the source allows only one such thing in the period, or when an amount input holds only the amounts that meet the condition.
 
 Scoring rubric:
 - 9-10: strong, promotion-ready

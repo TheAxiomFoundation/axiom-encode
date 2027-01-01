@@ -1,0 +1,1 @@
+The generalist reviewer is now asked to test a module with two such things of one person or household in the same period (two payments, two bills, two assets), one that meets the condition and one that does not. One input value or one result that has to answer for both is a blocking defect.
