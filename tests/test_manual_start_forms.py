@@ -112,6 +112,14 @@ KNOWN_BAD = [
         "2008-07-01",
     ),
     ("The original implementation date of June 1, 2012 was delayed.", "2012-06-01"),
+    # Prose around the noun-phrase and applies-to shapes: the day ends no clause, or
+    # a verb stands in the phrase.
+    ("The agency uses rates effective October 1, 2026", "2026-10-01"),
+    ("Her coverage effective 10/6/16 ended", "2016-10-06"),
+    ("Ms. Jones effective July 1, 2024 moved", "2024-07-01"),
+    ("John Smith starting July 1, 2024 works", "2024-07-01"),
+    ("The example covers a household beginning July 1, 2024", "2024-07-01"),
+    ("The case file covers income starting March 1, 2023", "2023-03-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -539,6 +547,106 @@ LIST_WORDS = [
         "Rescinded Effective Date\n$405 11/01/11",
         "2011-11-01",
     ),
+    # Another date head between an "Effective Date" head and the cell.
+    (
+        "_OTHER_DATE_HEAD",
+        r"revis\w+",
+        "Effective Date Revised\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    ("_OTHER_DATE_HEAD", r"rev\.", "Effective Date REV.3\n$405 11/01/11", "2011-11-01"),
+    (
+        "_OTHER_DATE_HEAD",
+        r"updated",
+        "Effective Date Updated\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    (
+        "_OTHER_DATE_HEAD",
+        r"issued?",
+        "Effective Date Issue\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    (
+        "_OTHER_DATE_HEAD",
+        r"release",
+        "Effective Date Release\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    (
+        "_OTHER_DATE_HEAD",
+        r"review",
+        "Effective Date Review\n$405 11/01/11",
+        "2011-11-01",
+    ),
+    # "N/A" behind an "Effective Date" label: the label heads its own cell.
+    (
+        "_LABEL_HEADS_A_CELL",
+        r"N\s*/\s*A\b",
+        "Plan 6/29/2022 Effective Date N/A",
+        "2022-06-29",
+    ),
+    # A verb or a subject pronoun in the noun phrase in front of the start word.
+    ("_NOT_A_NOUN", "is", "Rates is rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "are", "Rates are rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "was", "Rates was rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "were", "Rates were rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "be", "Rates be rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "been", "Rates been rise effective October 1, 2026.", "2026-10-01"),
+    (
+        "_NOT_A_NOUN",
+        "being",
+        "Rates being rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    ("_NOT_A_NOUN", "has", "Rates has rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "have", "Rates have rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "had", "Rates had rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "do", "Rates do rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "does", "Rates does rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "did", "Rates did rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "will", "Rates will rise effective October 1, 2026.", "2026-10-01"),
+    (
+        "_NOT_A_NOUN",
+        "would",
+        "Rates would rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "_NOT_A_NOUN",
+        "shall",
+        "Rates shall rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    (
+        "_NOT_A_NOUN",
+        "should",
+        "Rates should rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    ("_NOT_A_NOUN", "may", "Rates may rise effective October 1, 2026.", "2026-10-01"),
+    (
+        "_NOT_A_NOUN",
+        "might",
+        "Rates might rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    ("_NOT_A_NOUN", "can", "Rates can rise effective October 1, 2026.", "2026-10-01"),
+    (
+        "_NOT_A_NOUN",
+        "could",
+        "Rates could rise effective October 1, 2026.",
+        "2026-10-01",
+    ),
+    ("_NOT_A_NOUN", "must", "Rates must rise effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "it", "It set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "he", "He set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "she", "She set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "they", "They set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "we", "We set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "you", "You set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", "i", "I set rates effective October 1, 2026.", "2026-10-01"),
+    ("_NOT_A_NOUN", r"\w+ed", "Rates raised effective October 1, 2026.", "2026-10-01"),
     # Round 4: a word behind the day that takes a labelled start back.
     (
         "_PROGRAM_ENDS_BEHIND",
@@ -573,16 +681,68 @@ LIST_WORDS = [
 ]
 
 
+# Abbreviations whose full stop ends no clause: without the word, the stop ends the
+# clause and the start word in front of it no longer reaches the day.
+ABBREVIATION_WORDS = [
+    (r"\b[A-Za-z]", "Effective per i.e. memo beginning October 1, 2026."),
+    ("[A-Z]+", "Effective per USDA. memo beginning October 1, 2026."),
+] + [
+    (word, f"Effective per {text}. memo beginning October 1, 2026.")
+    for word, text in [
+        ("eff", "eff"),
+        ("rev", "Rev"),
+        ("no", "No"),
+        ("jan", "Jan"),
+        ("feb", "Feb"),
+        ("mar", "Mar"),
+        ("apr", "Apr"),
+        ("jun", "Jun"),
+        ("jul", "Jul"),
+        ("aug", "Aug"),
+        ("sept?", "Sept"),
+        ("oct", "Oct"),
+        ("nov", "Nov"),
+        ("dec", "Dec"),
+        ("etc", "etc"),
+        ("vs", "vs"),
+    ]
+]
+
+# Every list of words inside the forms, written out: a new list without cases fails
+# the coverage test. For "_LABEL_HEADS_A_CELL" only its word "N/A" is a list.
+LIST_NAMES = {
+    "_CLAUSE_OLDER_DOCUMENT",
+    "_NEGATION_NEXT_TO_START",
+    "_CHANGE_LOG_CLAUSE",
+    "_DATE_LABEL_IN_FRONT",
+    "_OLDER_HEAD",
+    "_OTHER_DATE_HEAD",
+    "_NOT_A_NOUN",
+    "_PROGRAM_ENDS_BEHIND",
+    "_START_PUT_OFF_BEHIND",
+    "_ABBREVIATION",
+}
+PARTIAL_LISTS = {"_LABEL_HEADS_A_CELL": {r"N\s*/\s*A\b"}}
+
+
 def _without(pattern, word):
     for old, new in (
         (f"(?:{word}|", "(?:"),
+        (f"(?i:{word}|", "(?i:"),
         (f"|{word})", ")"),
         (f"|{word}|", "|"),
         (f"(?:{word})", "(?:)"),
+        (f"(?i:{word})", "(?i:)"),
     ):
         if old in pattern:
             return pattern.replace(old, new, 1)
     raise AssertionError(f"{word!r} is no alternative of {pattern!r}")
+
+
+def _cases(name):
+    if name == "_ABBREVIATION":
+        return [word for word, _ in ABBREVIATION_WORDS]
+    return [word for listed, word, *_ in LIST_WORDS if listed == name]
 
 
 def _has_form(text, start):
@@ -591,15 +751,28 @@ def _has_form(text, start):
 
 
 def test_every_word_of_the_refusal_lists_has_a_case():
-    lists = {name for name, *_ in LIST_WORDS}
-    for name in lists:
-        pattern = getattr(sde, name).pattern
-        words = [word for listed, word, *_ in LIST_WORDS if listed == name]
-        rest = pattern
-        for word in words:
+    listed = {name for name, *_ in LIST_WORDS} | {"_ABBREVIATION"}
+    assert listed == LIST_NAMES | set(PARTIAL_LISTS)
+    for name in LIST_NAMES:
+        rest = getattr(sde, name).pattern
+        for word in _cases(name):
             rest = _without(rest, word)
-        # Only the empty group is left: no word of the list is without a case.
-        assert "(?:)" in rest, (name, rest)
+        # Only an empty group is left: no word of the list is without a case.
+        assert "(?:)" in rest or "(?i:)" in rest, (name, rest)
+    for name, words in PARTIAL_LISTS.items():
+        assert set(_cases(name)) == words
+
+
+@pytest.mark.parametrize(("word", "text"), ABBREVIATION_WORDS)
+def test_each_abbreviation_keeps_its_clause_whole(monkeypatch, word, text):
+    start = "2026-10-01"
+    assert _has_form(text, start)
+    assert basis(text, start) == "printed"
+    regex = sde._ABBREVIATION
+    monkeypatch.setattr(
+        sde, "_ABBREVIATION", re.compile(_without(regex.pattern, word), regex.flags)
+    )
+    assert not _has_form(text, start)
 
 
 @pytest.mark.parametrize(("name", "word", "text", "start"), LIST_WORDS)

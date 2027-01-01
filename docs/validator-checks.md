@@ -1325,11 +1325,13 @@ Known limits of the rule:
      (`approved`, `eligible`, `covered`, `coverage`, `benefits`, `date of
      service`).
   Form 1 also counts a start word (`effective`, `beginning`, `starting`,
-  `commencing`) behind a noun phrase of at most four words that opens its line or
-  sentence and has no verb ("Rates effective August 1, 2026", "Income limits
-  effective October 1, 2026"), and a start word behind what a rule applies to or
-  covers ("The COLA applies to allotments effective ...", "It covers services on
-  or after ...").
+  `commencing`) behind a noun phrase of at most three words that opens its line
+  or sentence and has no verb ("Rates effective August 1, 2026", "Income limits
+  effective October 1, 2026"), and `effective` or `on or after` behind what a rule
+  applies to or covers ("The COLA applies to allotments effective ...", "It covers
+  services on or after ..."). Both count only where the day ends the clause: the
+  line ends, or a colon or a full stop follows the day ("Her coverage effective
+  10/6/16 ended" is none).
   The form test folds its window with NFKC, but only to refuse more: the places
   and every other test read the stored text as on main, so the forms never give a
   start that main refuses. A sentence that opens with the day of an event is no

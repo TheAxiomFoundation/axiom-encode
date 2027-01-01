@@ -2454,12 +2454,15 @@ _START_PUT_OFF_BEHIND = re.compile(
 )
 # A noun phrase that opens its line or sentence, then a start word (form 1): "Rates
 # effective August 1, 2026", "Income limits effective October 1, 2026", "Limits
-# beginning July 1, 2024". The phrase has at most four words and no verb: no form of
-# "be", "have", "do" or a modal, no word that ends in "-ed", and no subject pronoun. Also a rule that applies to or covers
-# what the start word dates: "The COLA applies to allotments effective", "It covers
-# services on or after".
+# beginning July 1, 2024". The phrase has at most three words and no verb: no form
+# of "be", "have", "do" or a modal, no word that ends in "-ed", and no subject
+# pronoun. Also "effective" or "on or after" behind what a rule applies to or
+# covers: "The COLA applies to allotments effective", "It covers services on or
+# after". Both count only where the day ends the clause (:data:`_DAY_ENDS_CLAUSE`),
+# so a verb behind the day makes prose of them ("Her coverage effective 10/6/16
+# ended").
 _NOUN_PHRASE_HEAD = re.compile(
-    r"\A\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,3}\s+\Z"
+    r"\A\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s+\Z"
 )
 _NOT_A_NOUN = re.compile(
     r"\b(?i:is|are|was|were|be|been|being|has|have|had|do|does|did|will|would"
@@ -2468,6 +2471,7 @@ _NOT_A_NOUN = re.compile(
 _NOUN_PHRASE_START = re.compile(
     r"\A(?:effective|beginning|starting|commencing)\Z", re.IGNORECASE
 )
+_DAY_ENDS_CLAUSE = re.compile(r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z))")
 _APPLIES_TO_IN_FRONT = re.compile(
     r"\b(?:appl(?:y|ies)\s+to|covers?)\s+[^.;:,\n]{1,40}?\s+\Z", re.IGNORECASE
 )
@@ -2577,11 +2581,14 @@ def _effective_date_behind(text: str, place: int, before: str) -> bool:
     )
 
 
-def _start_word_heads_the_day(clause: str, *, heading: bool = False) -> bool:
+def _start_word_heads_the_day(
+    clause: str, *, heading: bool = False, ends_clause: bool = False
+) -> bool:
     """Whether a start word directly in front of the day heads its clause (form 1).
 
     ``heading``: a colon follows the day, so the clause is the heading of what
-    follows ("Payment levels effective January 1, 2018: ...").
+    follows ("Payment levels effective January 1, 2018: ..."). ``ends_clause``: the
+    day ends its clause, for the noun-phrase and applies-to shapes.
     """
 
     phrases = list(_START_PHRASE.finditer(clause))
@@ -2601,11 +2608,16 @@ def _start_word_heads_the_day(clause: str, *, heading: bool = False) -> bool:
         or last[0][0].isupper()
         or any(_HEADS_CLAUSE.search(clause[: p.start()]) for p in phrases)
         or (
-            _NOUN_PHRASE_START.match(last[0])
+            ends_clause
+            and _NOUN_PHRASE_START.match(last[0])
             and _NOUN_PHRASE_HEAD.match(lead)
             and not _NOT_A_NOUN.search(lead)
         )
-        or _APPLIES_TO_IN_FRONT.search(lead)
+        or (
+            ends_clause
+            and last[0].lower() == "effective"
+            and _APPLIES_TO_IN_FRONT.search(lead)
+        )
     )
 
 
@@ -2701,11 +2713,22 @@ def _in_start_form(text: str, place: int) -> bool:
     front = _FRONT_OF_DAY.search(before)
     if front is None or front.lastgroup not in {"end", "after"}:
         heading = day is not None and text[day.end() : day.end() + 1] == ":"
-        if _start_word_heads_the_day(_clause_in_front(before), heading=heading):
+        ends_clause = day is not None and bool(_DAY_ENDS_CLAUSE.match(text, day.end()))
+        if _start_word_heads_the_day(
+            _clause_in_front(before), heading=heading, ends_clause=ends_clause
+        ):
             return True
     after = _START_AFTER.search(before)
     lead = after and _clause_in_front(before[: after.start()])
-    if after and not (_HEADS_CLAUSE.search(lead) or _APPLIES_TO_IN_FRONT.search(lead)):
+    if after and not (
+        _HEADS_CLAUSE.search(lead)
+        or (
+            _APPLIES_TO_IN_FRONT.search(lead)
+            and re.search(r"\bon\s+(?:and|or)\s+after\s+\Z", before, re.I)
+            and day is not None
+            and _DAY_ENDS_CLAUSE.match(text, day.end())
+        )
+    ):
         # "For months beginning after September 30, 2008": the period opens behind
         # the day, and "for" heads it.
         after = re.search(r"\bfor\s+(?:\w+\s+){0,3}\Z", before[: after.start()], re.I)
