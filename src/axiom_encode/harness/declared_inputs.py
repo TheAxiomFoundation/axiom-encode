@@ -1,0 +1,156 @@
+"""The `inputs` list of a module names the inputs that its rules read.
+
+The rules engine makes a request name from each name that a formula reads and that is
+no derived rule or parameter. A request is built from the declarations, so a name that
+is declared in another spelling is a name that the compiled module does not have.
+
+The compiled file decides, not a second reading of the formulas. Its input catalog
+holds each input that a formula reads and also the label of each table
+(`indexed_by`). So a declared label has a slot, but only a name that a formula reads
+needs a declaration: a label can be the name of a parameter or of a computed rule, or
+a mere name.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Any
+
+import yaml
+
+from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+
+UNREAD_INPUT_FIX = (
+    "If no rule should read an input, remove it with an item containing only "
+    "name: <input> and repair_remove: true, and remove or rewrite any companion "
+    "case that sets it. If a rule should read the input, make that rule read it."
+)
+_UNDECLARED_FIX = (
+    "Give the input one name, spelled the same in the `inputs` list, in each "
+    "formula and in each companion case. Remove an entry "
+    "in another spelling with an item containing only name: <old spelling> and "
+    "repair_remove: true. Add an entry for an input that has none. If the name "
+    "is no input, correct the formula that reads it."
+)
+
+UNREAD_INPUT = declare_check(
+    "rulespec:unread-input",
+    title="Declared input has no compiled slot",
+    requires="Declared runtime inputs have request names in the compiled catalog.",
+    why="A request built from the declarations can fail before any rule executes.",
+    fix=UNREAD_INPUT_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/declared_inputs.py:unread_input_issue",
+)
+UNDECLARED_INPUT = declare_check(
+    "rulespec:undeclared-input",
+    title="Compiled input is not declared",
+    requires=(
+        "A module with an `inputs` list declares each input that its own "
+        "formulas read, under the name that they read."
+    ),
+    why=(
+        "The compiler makes an input from any name that it does not know, so a "
+        "request built from the declarations leaves this input out."
+    ),
+    fix=_UNDECLARED_FIX,
+    cause="encoder_output",
+    gate="ci",
+    site="axiom_encode/harness/declared_inputs.py:find_declared_input_issues",
+)
+
+
+def unread_input_issue(
+    names: Sequence[str] | None, *, module_path: str
+) -> ValidationIssue:
+    """Return the issue for declared inputs without a slot, or for no catalog."""
+
+    if names is None:
+        detail = "The final compiled artifact has no usable input catalog."
+    else:
+        listed = ", ".join(f"`{name}`" for name in names)
+        detail = (
+            f"Declared inputs missing from the compiled catalog: {listed}. "
+            f"{UNREAD_INPUT_FIX}"
+        )
+    return ValidationIssue(
+        f"[{UNREAD_INPUT.category}] {detail}",
+        check=UNREAD_INPUT,
+        subject=IssueSubject(module=module_path, field="inputs"),
+        expected="compiled request names for the declared inputs",
+        found=list(names) if names is not None else "input catalog unavailable",
+    )
+
+
+def _undeclared_input_issue(
+    name: str, declared_as: Sequence[str], *, module_path: str
+) -> ValidationIssue:
+    other = "".join(f" It declares `{spelling}`." for spelling in declared_as)
+    return ValidationIssue(
+        f"[{UNDECLARED_INPUT.category}] A formula reads "
+        f"`{name}`, which the `inputs` list of the module does not declare.{other} {_UNDECLARED_FIX}",
+        check=UNDECLARED_INPUT,
+        subject=IssueSubject(module=module_path, field="inputs"),
+        expected=f"an `inputs` entry with the name `{name}`",
+        found=list(declared_as) or "no entry",
+    )
+
+
+def _names(entries: Any) -> set[str]:
+    return {
+        entry["name"]
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+
+
+def _letters(name: str) -> str:
+    return re.sub(r"[\W_]", "", name).casefold()
+
+
+def find_declared_input_issues(
+    content: str,
+    compiled_payload: dict[str, Any],
+    *,
+    input_prefix: str,
+    module_path: str,
+) -> list[ValidationIssue]:
+    """Compare the `inputs` list of a module with the slots of its compiled rules.
+
+    ``input_prefix`` starts each request name of the module's own inputs, such as
+    ``us:statutes/7/2017/a#input.``. A module without an `inputs` list gets no
+    finding: it has nothing to compare.
+    """
+
+    from .validator_pipeline import _compiled_input_reads
+
+    payload = yaml.safe_load(content)
+    if not isinstance(payload, dict) or payload.get("inputs") is None:
+        return []
+    declared = _names(payload["inputs"])
+    metadata = compiled_payload.get("metadata")
+    catalog = metadata.get("input_catalog") if isinstance(metadata, dict) else None
+    reads = _compiled_input_reads(compiled_payload)
+    if not isinstance(catalog, list) or reads is None:
+        return [unread_input_issue(None, module_path=module_path)]
+    slots = {
+        entry["slot"]
+        for entry in catalog
+        if f"{input_prefix}{entry['slot']}" in entry["request_names"]
+    }
+    read = {
+        name.removeprefix(input_prefix)
+        for name in reads
+        if name.startswith(input_prefix)
+    }
+    unread = declared - slots
+    found = []
+    for name in sorted(read - declared):
+        same = sorted(other for other in unread if _letters(other) == _letters(name))
+        found.append(_undeclared_input_issue(name, same, module_path=module_path))
+        unread -= set(same)
+    if unread:
+        found.append(unread_input_issue(sorted(unread), module_path=module_path))
+    return found
