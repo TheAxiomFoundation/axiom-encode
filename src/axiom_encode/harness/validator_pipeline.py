@@ -178,6 +178,7 @@ from axiom_encode.harness.coverage_exemptions import (
 )
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.paragraph_replacements import listed_paragraphs
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -23733,6 +23734,7 @@ def find_upstream_placement_issues(
     issues.extend(_find_restatement_executable_copy_issues(rules, source_metadata))
     issues.extend(
         _find_duplicate_upstream_executable_issues(
+            content=content,
             rules=rules,
             rules_file=rules_file,
             rulespec_dependency_roots=rulespec_dependency_roots,
@@ -23972,6 +23974,7 @@ class _IndexedExecutableRule:
 
 def _find_duplicate_upstream_executable_issues(
     *,
+    content: str,
     rules: list[Any],
     rules_file: Path | None,
     rulespec_dependency_roots: Iterable[Path] | None,
@@ -23997,6 +24000,7 @@ def _find_duplicate_upstream_executable_issues(
     )
     if not index:
         return []
+    replacing = _paragraphs_that_replace(content, current_file)
 
     issues: list[str] = []
     for rule in rules:
@@ -24019,7 +24023,7 @@ def _find_duplicate_upstream_executable_issues(
                 continue
             if _rulespec_targets_are_equivalent(candidate.target, current_target):
                 continue
-            if Path(candidate.source_file).resolve() == current_file:
+            if Path(candidate.source_file).resolve() in {current_file, *replacing}:
                 continue
             if _rulespec_target_is_descendant_of(current_target, candidate.target):
                 continue
@@ -35324,6 +35328,41 @@ def _format_numeric_literal(value: float) -> str:
     return str(value)
 
 
+def _paragraphs_that_replace(content: str, rules_file: Path) -> frozenset[Path]:
+    """The files below ``rules_file`` that the checkout lists as its replacement.
+
+    ``listed_paragraphs`` says when an entry counts. A file that imports the old one,
+    or that the old one imports, is none of them: whoever loads one loads both.
+    """
+
+    replacing = set()
+    for path in listed_paragraphs(content, rules_file):
+        try:
+            new = path.read_text()
+        except (OSError, ValueError):  # It isn't there yet, or nobody can read it.
+            continue
+        if not (_names_as_import(content, path) or _names_as_import(new, rules_file)):
+            replacing.add(path)
+    return frozenset(replacing)
+
+
+def _names_as_import(content: str, other: Path) -> bool:
+    """Whether a file with ``content`` may import ``other``, in any form that YAML has."""
+
+    root, payload = find_policy_repo_root(other), _rulespec_payload(content)
+    if root is None or payload is None:
+        return True
+    imports = payload.get("imports") or []
+    if not isinstance(imports, list) or not all(isinstance(i, str) for i in imports):
+        return True
+    target = other.resolve().relative_to(root).with_suffix("").as_posix()
+    return any(
+        _rulespec_import_path_aliases_static(target)
+        & _rulespec_import_path_aliases_static(item)
+        for item in (*imports, *_extract_import_items_from_content(content))
+    )
+
+
 def find_child_fragment_reencoding_issues(
     content: str,
     *,
@@ -35372,9 +35411,10 @@ def find_child_fragment_reencoding_issues(
         else ""
     )
 
+    replacing = _paragraphs_that_replace(content, rules_file)
     issues: list[str] = []
     for child in sorted(child_dir.rglob("*.yaml")):
-        if child.name.endswith(".test.yaml"):
+        if child.name.endswith(".test.yaml") or child.resolve() in replacing:
             continue
         try:
             child_import_base = (
