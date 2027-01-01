@@ -1,0 +1,1 @@
+The generalist reviewer is now asked to work through a module with two such things of one person or household in the same period (two payments, two bills, two assets) that differ in what the source asks. Inputs and results on the person or household that cannot be right for both are a blocking defect.
