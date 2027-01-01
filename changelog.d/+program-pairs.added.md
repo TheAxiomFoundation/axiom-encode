@@ -1,0 +1,1 @@
+`axiom-encode programs assemble` refuses a program that loads an old file for a whole section together with a new file for a paragraph of it, if `.axiom/paragraph-replacements.yaml` names the two. It doesn't matter which file brings them in. A list that can't be read refuses every program.
