@@ -1,0 +1,1 @@
+Digits in a compared text, such as `document == "MDHHS-3688"`, no longer need a printed value when the source prints the same text word for word. A quoted number without a letter, a text that the source does not print, and the same number at another place of the formula are asked for as before.
