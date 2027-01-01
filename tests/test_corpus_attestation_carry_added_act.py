@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import time
+import types
 
 import pytest
 
@@ -34,8 +35,12 @@ LOANS_NEXT = ("us", "statute", "2026-02-01-title-20-next")
 SIGNED_ACT = ("us", "statute", "2026-01-02-act-section-1")
 SIGNED_ACT_NEXT = ("us", "statute", "2026-02-02-act-section-1-next")
 ADDED = ("us", "statute", "2026-02-03-act-section-2")
+MORE = ("us", "statute", "2026-02-04-more")
+MORE_HELD = ("us", "statute", "2026-01-06-more-held")
+STATE = ("us-co", "manual", "2026-02-05-loans")
 SECTION = "us/statute/20/1087"
 UNIT = SECTION + "/q/3"
+MORE_PATH = "us/statute/public-law/119-99-section-7"
 GRANTS = "us/statute/20/1070"
 NEXT_DOOR = "us/statute/20/1099"
 ACT_1 = "us/statute/public-law/119-99-section-1"
@@ -98,7 +103,7 @@ def _verdict(
 ):
     """The unit is signed in ``old``; the new release adds ``added``."""
 
-    _code(root, hidden=options.pop("hidden", None))
+    _code(root, hidden=options.pop("hidden", None), **options.pop("texts", {}))
     _write(root, SIGNED_ACT, _first_act())
     if added is not None:
         _write(root, ADDED, added)
@@ -132,13 +137,12 @@ def test_an_added_act_on_another_section_carries_and_is_named(tmp_path):
     assert verdict.added_amendment_documents == (ACT_2,)
 
 
-def test_the_added_act_reaches_the_unit_and_the_whole_unit_differs(tmp_path):
-    """Without the rule this is a refusal: the encoder does get the act."""
+@pytest.mark.parametrize("missing", ["unit_with", "amend_others_only"])
+def test_without_the_rule_the_whole_unit_differs(tmp_path, missing):
+    """The encoder does get the act, so a view without the rule refuses."""
 
     def no_rule(views):
-        plain = dataclasses.replace(
-            views["view_b"], unit_with=None, amend_others_only=None
-        )
+        plain = dataclasses.replace(views["view_b"], **{missing: None})
         return {**views, "view_b": plain}
 
     verdict = _verdict(tmp_path, _second_act(), change=no_rule)
@@ -150,6 +154,251 @@ def test_a_unit_signed_without_any_act_carries_beside_an_added_one(tmp_path):
     verdict = _verdict(tmp_path, _second_act(), old=(LOANS,))
     assert verdict.status is CarryStatus.CARRIED, verdict
     assert verdict.added_amendment_documents == (ACT_2,)
+
+
+def _with_row(root, row, *, path=MORE_PATH, scope=MORE, held=None, **options):
+    """The new release adds ``row`` too; the old one held ``held`` at its path."""
+
+    _write(root, scope, {path: row})
+    old = (LOANS, SIGNED_ACT)
+    if held is not None:
+        _write(root, MORE_HELD, {path: held})
+        old = (*old, MORE_HELD)
+    new = (LOANS, SIGNED_ACT, ADDED, scope)
+    return _verdict(root, _second_act(), old=old, new=new, **options)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"body": "A plan under section 1087 ends."},
+        {"body": "20 U.S.C. 1087(q)(3) is repealed."},
+        {"body": "20 U.S.C. 10\u00ad87(q) is repealed."},
+        {"body": "20 U.S.C. \uff11\uff10\uff18\uff17 is repealed."},
+        {"body": "20 U.S.C. 1071\u20131087 are repealed."},
+        {"body": "Other words.", "heading": "Changes of section 1087"},
+        {"body": "Other words.", "metadata": {"changes_other_sections": [UNIT]}},
+        {"body": "Other words.", "metadata": {"notes": [{"about": {UNIT: 1}}]}},
+        {"body": "Other words.", "source_url": "https://e.test/title20-section1087"},
+        {"body": "Other words.", "metadata": {"section": 1087}},
+    ],
+)
+@pytest.mark.parametrize(
+    "scope, path",
+    [(MORE, MORE_PATH), (STATE, "us-co/manual/loans/block-1")],
+    ids=["an act", "a State manual"],
+)
+def test_a_new_row_that_discovery_gives_to_no_unit_counts(tmp_path, scope, path, row):
+    """It has the number of the unit's section in a field."""
+
+    _refused(_with_row(tmp_path, row, scope=scope, path=path))
+
+
+def test_new_rows_on_other_sections_do_not_count(tmp_path):
+    body = "Sections 1070, 1087a, 10870, 21087 and 1087aa-1 apply."
+    verdict = _with_row(tmp_path, {"body": body})
+    assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize("cited", [True, False])
+def test_a_new_row_on_a_section_that_the_module_cites_counts(tmp_path, cited):
+    row = {"body": "20 U.S.C. 1099 is repealed."}
+    references = (UNIT, NEXT_DOOR) if cited else (UNIT,)
+    verdict = _with_row(tmp_path, row, cited=references)
+    if cited:
+        _refused(verdict)
+    else:
+        assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize(
+    "path, words",
+    [
+        ("us/regulation/34/685/209/a", "34 CFR 685.209 is withdrawn."),
+        ("us/regulation/34-cfr/685/209", "34 CFR 685.209(b) is withdrawn."),
+        ("us/regulation/34/685/209/a", "See us/regulation/34/685/209/a/1."),
+        ("us/guidance/loans/rules", "See us/guidance/loans/rules."),
+    ],
+)
+def test_a_cited_text_outside_the_code_counts_too(tmp_path, path, words):
+    scope = ("us", path.split("/")[1], "2026-01-05-rules")
+    _write(tmp_path, scope, {path: {"body": "A rule."}})
+    _write(tmp_path, MORE, {MORE_PATH: {"body": words}})
+    old = (LOANS, SIGNED_ACT, scope)
+    for new, carries in (((*old, ADDED), True), ((*old, ADDED, MORE), False)):
+        verdict = _verdict(
+            tmp_path, _second_act(), old=old, new=new, cited=(UNIT, path)
+        )
+        assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+def test_a_row_that_the_old_release_held_counts_for_its_new_names_only(tmp_path):
+    held = {"body": "Section 1087 applies.", "heading": "Loans"}
+    same = _with_row(tmp_path, held, held=held)
+    assert same.status is CarryStatus.CARRIED, same
+    other_words = {**held, "heading": "Loans of parents"}
+    verdict = _with_row(tmp_path, other_words, held=held)
+    assert verdict.status is CarryStatus.CARRIED, verdict
+    for row in (
+        {**held, "body": "Section 1087 no longer applies."},
+        {**held, "metadata": {"amends": [SECTION]}},
+    ):
+        _refused(_with_row(tmp_path, row, held=held))
+
+
+NAMES_ANOTHER = "(3) A borrower under section 1098h gives other papers."
+
+
+@pytest.mark.parametrize("by", ["unit", "cited text", "import"])
+def test_a_section_that_a_text_names_counts(tmp_path, by):
+    """The module does not cite it. An act on it refuses, also a silent one."""
+
+    where = {"unit": UNIT, "cited text": NEXT_DOOR, "import": NEXT_DOOR}[by]
+    options = {
+        "cited": (UNIT, NEXT_DOOR) if by == "cited text" else (UNIT,),
+        "dependencies": (NEXT_DOOR,) if by == "import" else (),
+    }
+    texts = {"texts": {where: NAMES_ANOTHER}, **options}
+    for act in (
+        {"body": "Other words.", "metadata": {"changes_other_sections": ["1098h"]}},
+        {"body": "20 U.S.C. 1098h ends."},
+    ):
+        _refused(_with_row(tmp_path, act, **texts))
+        verdict = _with_row(tmp_path, act, **options)
+        assert verdict.status is CarryStatus.CARRIED, verdict
+    other = {"texts": {where: NAMES_ANOTHER.replace("1098h", "1070(b)")}, **options}
+    _refused(_verdict(tmp_path, _second_act(), **other))
+
+
+@pytest.mark.parametrize(
+    "row, counts",
+    [
+        ({"metadata": {"document_type": "Amendment act"}}, True),
+        ({"metadata": {"amends": ["the loan rules"]}}, True),
+        ({"metadata": {"amendment": {"repeals": "the loan rules"}}}, True),
+        ({"metadata": {"acts": [{"repeals": "the loan rules"}]}}, True),
+        ({"metadata": {"changes-other-sections": []}}, True),
+        ({"metadata": {"later_amendment_note": "An act ends it."}}, False),
+        ({"metadata": None}, False),
+    ],
+)
+def test_a_named_section_counts_in_new_acts_only(tmp_path, row, counts):
+    """A new manual or a new section of the Code may name it, an act may not."""
+
+    row = {"body": "Section 1098h applies.", **row}
+    verdict = _with_row(
+        tmp_path,
+        row,
+        scope=STATE,
+        path="us-co/manual/loans/block-1",
+        texts={UNIT: NAMES_ANOTHER},
+    )
+    if counts:
+        _refused(verdict)
+    else:
+        assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize(
+    "words, carries",
+    [
+        ("sections 1060 through 1080 apply", False),
+        ("sections 1060(a) to 1080(b) apply", False),
+        ("sections 1060\u201380 apply", False),
+        ("sections 1071 through 1086 apply", True),
+        ("sections 1071, 1072, and 1086 apply", True),
+        ("sections 1060, 1070(a) and 1085 apply", False),
+        ("\u00a7\u00a7 1060 and 1070 apply", False),
+        ("section 1060 applies", True),
+        ("sections 1060 through 1065 apply", True),
+        ("20 U.S.C. 1060 et seq. applies", False),
+        ("20 U.S.C. 1071 et seq. applies", True),
+        ("20 U.S.C. 1069, 1070 applies", False),
+        ("sect. 1070 applies", False),
+        ("it has 1070 pages", True),
+    ],
+)
+def test_the_sections_that_a_text_names(tmp_path, words, carries):
+    texts = {UNIT: f"(3) Here {words}."}
+    verdict = _verdict(tmp_path, _second_act(), texts=texts)
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "text, numbers",
+    [
+        ("under section 1098e or 1098h(b)(1) of this title", {"1098e", "1098h"}),
+        ("as section 1078-3(b) and 1087e-1 say", {"1078-3", "1087e-1"}),
+        ("on the 1st, 2nd, 3rd and 21st day, $500a, 9.5a", set()),
+        ("section 152 of title 26, 30 days", {"152"}),
+        ("34 C.F.R. \u00a7 685.209", {"685.209"}),
+        ("section 10\u00ad98E", {"1098e"}),
+        ("sections 1071; section 1072, or sections 1073", {"1071", "1072", "1073"}),
+    ],
+)
+def test_the_numbers_that_a_text_names(text, numbers):
+    assert carry._sections_named(text)[0] == numbers
+
+
+@pytest.mark.parametrize(
+    "body, target",
+    [
+        ("The plan is struck.", GRANTS + "/b/1"),
+        ("20 U.S.C. 1070 is repealed.", [GRANTS, NEXT_DOOR]),
+        ("20 U.S.C. 1070a is repealed.", GRANTS),
+        ("20 U.S.C. 1070-1 is repealed.", GRANTS),
+        ("120 U.S.C. 1070 is repealed.", GRANTS),
+    ],
+)
+def test_an_act_that_does_not_print_each_target_refuses(tmp_path, body, target):
+    _refused(_verdict(tmp_path, _second_act(body=body, amendment_target=target)))
+
+
+def test_an_act_on_two_other_sections_that_prints_both_carries(tmp_path):
+    body = "Section 5 (20 U.S.C. 1070) and section 6 (20 U.S.C. 1099) are repealed."
+    act = _second_act(body=body, amendment_target=[GRANTS, NEXT_DOOR])
+    verdict = _verdict(tmp_path, act)
+    assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+@pytest.mark.parametrize(
+    "heading, carries",
+    [
+        ("Student Ineligibility Due to a High Index", True),
+        ("Section 2. Student Ineligibility", True),
+        (None, True),
+        ("Changes of section 455", False),
+        ("Amendments of title IV", False),
+        ("Repeal of 20 U.S.C. 1087", False),
+        ("Repeal of 10\u00ad87", False),
+    ],
+)
+def test_the_heading_counts_beside_a_title(tmp_path, heading, carries):
+    """The encoder gets the title only, so the heading is read from the row."""
+
+    act = _second_act(title="Public Law 119-99, \u00a7 2")
+    act[ACT_2]["heading"] = heading
+    verdict = _verdict(tmp_path, act)
+    assert (verdict.status is CarryStatus.CARRIED) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "side, name",
+    [("view_a", "text"), ("view_a", "row_records"), ("view_b", "row_records")],
+)
+@pytest.mark.parametrize("known", [False, True])
+def test_rows_or_texts_that_cannot_be_read_refuse(tmp_path, side, name, known):
+    def unreadable(path):
+        raise ValueError("not readable")
+
+    def broken(views):
+        other = {name: unreadable if known else None}
+        return {**views, side: dataclasses.replace(views[side], **other)}
+
+    held = {"body": "Section 1087 applies."}
+    control = _with_row(tmp_path, held, held=held)
+    assert control.status is CarryStatus.CARRIED, control
+    _refused(_with_row(tmp_path, held, held=held, change=broken))
 
 
 @pytest.mark.parametrize(
@@ -245,6 +494,7 @@ def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
         {"statutes_at_large": "Section 455(q) is struck."},
         {"statutes_at_large": {"pages": [350], "volume": "139, section 455(q)"}},
         {"statutes_at_large": {"pages": [350], "volume": 139, "note": "Title IV"}},
+        {"pages_of_the_act": {"pages": [350], "volume": 139}},
         {"repeals": "us/statute/public-law/89-329-section-455"},
         {"repeals": "us/statute/public-law/89-329/section-455/q"},
         {"repeals": "us/statute/public-law/119-99-section-455"},
@@ -298,6 +548,27 @@ def test_the_act_can_name_its_own_section(tmp_path):
     )
     verdict = _verdict(tmp_path, act)
     assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+def test_an_act_with_another_form_of_path_carries_without_its_number(tmp_path):
+    """The rule knows the own number of "…/119-99-section-2" only."""
+
+    path = "us/statute/public-law/119-99/section-2"
+    verdict = _verdict(tmp_path, _second_act(path=path))
+    assert verdict.added_amendment_documents == (path,), verdict
+    _refused(_verdict(tmp_path, _second_act(path=path, note="Section 2 applies.")))
+
+
+def test_a_heading_of_another_row_does_not_count(tmp_path):
+    act = _second_act()
+    other = {"body": "Other words.", "heading": "Changes of title IV"}
+    verdict = _verdict(tmp_path, {**act, MORE_PATH: other})
+    assert verdict.added_amendment_documents == (ACT_2,), verdict
+
+
+def test_an_act_on_no_section_names_more_than_its_targets():
+    document = types.SimpleNamespace(metadata={}, body="It ends.", citation_path=ACT_2)
+    assert carry._names_more_than_its_targets(document, None)
 
 
 @pytest.mark.parametrize("number", ["455", "1087"])

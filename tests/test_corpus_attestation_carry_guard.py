@@ -27,6 +27,7 @@ from axiom_encode.corpus_attestation_carry import (
     guard_carry_accepts,
     guard_carry_report_text,
     guard_carry_switch_on,
+    guard_pin_move_issues,
     open_guard_carry,
 )
 from axiom_encode.corpus_resolver import LocalCorpusRelease
@@ -2514,8 +2515,19 @@ def test_the_guard_names_an_added_act_that_it_left_out(world):
     body = "Section 6 of the Example Act (7 U.S.C. 2015) is repealed."
     row = {"citation_path": citation, "body": body, "metadata": metadata}
     _write(corpus, act, [row])
+    carry, report = _carry_to(world, [title])
+    assert _accepts(carry, holder) is True, report
+    assert "left_out_added_acts" not in report
     carry, report = _carry_to(world, [title, act])
     assert _accepts(carry, holder) is True, report
-    assert report["carried_beside_added_acts"] == {"m.json": [citation]}
-    line = f"- carried beside an added act {citation}: m.json"
+    assert report["left_out_added_acts"] == {"m.json": [citation]}
+    line = f"- added act left out of the comparison {citation}: m.json"
+    assert line in guard_carry_report_text(report).splitlines()
+    # A manifest that names neither pin is not carried, only compared.
+    older = {**holder["source_attestation"], "corpus_release": "rel-older"}
+    with active_guard_carry(carry):
+        assert guard_pin_move_issues(older, holder, manifest_label="n.json") == []
+    assert report["left_out_added_acts"]["n.json"] == [citation]
+    assert report["carried"] == ["m.json"]
+    line = f"- added act left out of the comparison {citation}: n.json"
     assert line in guard_carry_report_text(report).splitlines()
