@@ -56,18 +56,52 @@ _CONDITION_FIRST = re.compile(
 _RESULT_AFTER_THE_CONDITION = re.compile(
     rf",\s+(?:then\s+)?{_UNIT_AND_ITS_VERB}", re.IGNORECASE
 )
+_PERSON_NOUN = (
+    r"(?:(?:individual|person|member|participant|applicant|recipient|client|student|alien"
+    r"|non-?citizen|immigrant|adult|parent|spouse|striker|resident|minor|employee|worker"
+    r"|veteran|head)s?|child(?:ren)?|(?:wo)?m[ae]n|people)"
+)
 # ", the individual is ineligible", "but the member is not": the sentence has a result
 # for a person too.
 _RESULT_FOR_A_PERSON = re.compile(
-    r"(?:,|\b(?:and|but))\s+(?:then\s+)?(?:an?|the|that|this|such|each|every|no)\s+(?:\w+\s+){0,2}"
-    r"(?:individual|person|member|participant|applicant|recipient|client|child|student"
-    r"|alien)s?(?:\s+(?:who|that)\s[^.,;:]{0,120}?)?\s+(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot"
+    r"(?:,|\b(?:and|but))\s+(?:then\s+)?(?:an?|the|that|this|such|each|every|no|any|all|only)\s+"
+    rf"(?:\w+\s+){{0,2}}{_PERSON_NOUN}"
+    r"(?:\s+(?:who|that)\s[^.,;:]{0,120}?)?\s+(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot"
     r"|becomes?|remains?|loses?)\b",
     re.IGNORECASE,
 )
 # "Households that are denied benefits shall not be required to apply again."
 _DESCRIBED_UNIT = re.compile(rf"{_UNIT}{_DESCRIPTION}$", re.IGNORECASE)
 _DUTY = re.compile(r"\b(?:must|may|shall|should|can|ha(?:s|ve)\s+the\s+right)\b", re.I)
+# What makes a person eligible or not: "The member is disqualified", "An individual who
+# quits a job shall be permanently ineligible", "then that client cannot take part".
+_PERSON = (
+    # Words such as "no other AU", but none that opens a condition or describes a unit.
+    r"(?:(?!(?:if|when|unless|though|although|while|until|after|for|during"
+    r"|with|without|containing|in|of|has|have)\b)[\w-]+\s+){0,5}?"
+    rf"(?:{_PERSON_NOUN}|anyone|no\s+one|he|she)"
+)
+_PERSON_CLAUSE = (
+    # The verb of "who ..." is not the one of the person, and behind a comma no unit
+    # takes over as the subject.
+    rf"{_PERSON}(?:,?\s+(?:(?:who|whose|that)\s+\w+|with|without|in|of|from|under"
+    r"|for|on|at|and|or|not|found|\w+ed|\w+ing)\b"
+    rf"(?:(?!,\s+(?:then\s+)?{_UNIT}\s)[^;:!?]){{0,240}}?)?"
+    r",?(?:\s+(?:if|unless)\s[^,;:!?]{0,120},)?"
+    r"\s+(?:is|are|was|were|will|would|shall|should|may|must|can|cannot|could|does|do"
+    r"|has|have|becomes?|remains?|loses?)\b"
+)
+_PERSON_IS_ELIGIBLE_OR_NOT = re.compile(
+    rf"(?:^{_MARK}|(?:[,;:]|\b(?:and|but|then))\s+)"
+    rf"{_PERSON_CLAUSE}(?:\s+[\w-]+){{0,5}}?\s+"
+    r"(?:(?:in)?eligib\w+|(?:dis)?qualif\w+|excluded|barred"
+    r"|(?P<part>participat\w+|take\s+part))\b",
+    re.IGNORECASE,
+)
+# "All members have the right to participate" takes nothing from a person.
+_NOT = re.compile(
+    r"\b(?:no|not|never|cannot|unable|prohibited|denied)\b", re.IGNORECASE
+)
 _SENTENCE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-Z(\"“•])|\n[ \t]*\n")
 
 
@@ -88,3 +122,25 @@ def states_a_result_for_the_unit(text: str) -> bool:
             continue
         return True
     return False
+
+
+def makes_a_person_eligible_or_not(text: str) -> bool:
+    """Whether a sentence makes a person eligible, ineligible or disqualified.
+
+    "Eligibility does not exist when a participant is disqualified" does not: the
+    person is only in its condition.
+    """
+
+    return any(
+        not match["part"] or _NOT.search(match.group())
+        for part in _SENTENCE_END.split(text)
+        for match in _PERSON_IS_ELIGIBLE_OR_NOT.finditer(" ".join(part.split()))
+    )
+
+
+def the_unit_is_the_subject(texts: list[str]) -> bool:
+    """Whether a text has a result for a unit, and no text decides on a person."""
+
+    return any(map(states_a_result_for_the_unit, texts)) and not any(
+        map(makes_a_person_eligible_or_not, texts)
+    )

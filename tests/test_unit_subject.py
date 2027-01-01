@@ -11,7 +11,10 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from axiom_encode.harness.unit_subject import states_a_result_for_the_unit
+from axiom_encode.harness.unit_subject import (
+    makes_a_person_eligible_or_not,
+    states_a_result_for_the_unit,
+)
 from axiom_encode.harness.validator_pipeline import find_source_scope_consistency_issues
 
 NOTE = (
@@ -278,3 +281,104 @@ def test_a_second_result_for_a_person_keeps_the_refusal(text):
     assert not states_a_result_for_the_unit(text)
     first, _second = text.split(" in, ")
     assert states_a_result_for_the_unit(f"{first} in.")
+
+
+# Each of these sentences decides on a person. With one of them among its quotes, a
+# rule on a unit stays refused, also when another quote is about the unit.
+DECIDES_ON_A_PERSON = [
+    ("The {} is ineligible.", "individual|person|member|participant|applicant|client"),
+    ("The {} is ineligible.", "recipient|student|alien|noncitizen|non-citizen|adult"),
+    ("The {} is ineligible.", "immigrant|parent|spouse|striker|resident|minor|worker"),
+    ("The {} is ineligible.", "employee|veteran|head of the household|child|woman|man"),
+    ("{} are ineligible.", "Children|People|Men|Women|Persons|Members of the AU"),
+    ("{} is ineligible.", "Anyone who refuses|No one|He|She|He or she|An AU member"),
+    ("{} person is ineligible.", "A|The|Any|Each|Every|No|Such|That|This|Only the"),
+    ("{} persons are ineligible.", "All|These|Those|Other|Both|Only"),
+    ("The person {} ineligible.", "is|was|will be|would be|shall be|should be|may be"),
+    ("The person {} ineligible.", "must be|can be|cannot be|could be|becomes|remains"),
+    ("The person {} ineligible.", "has been|does become|is not permanently"),
+    ("The persons {} ineligible.", "are|were|do become|have been|become|remain"),
+    ("The person is {}.", "eligible|disqualified|excluded|barred|not qualified"),
+    ("The person {}.", "loses eligibility|does not qualify|can qualify"),
+    ("The person {}.", "cannot participate|may not take part|is never participating"),
+    ("The person {} to participate.", "is unable|is prohibited|is denied the right"),
+    ("No person may {}.", "participate|take part"),
+    ("The person {} is ineligible.", "who quits|that quits|whose job ends|with a job"),
+    ("The person {} is ineligible.", "without a job|in the AU|of the AU|from the AU"),
+    ("The person {} is ineligible.", "under 18|for whom we ask|on strike|at work"),
+    ("The person {} is ineligible.", "and a spouse|or a spouse|not in the AU"),
+    ("The person {} is ineligible.", "found guilty|convicted of fraud|refusing work"),
+    ("The person, {}, is ineligible.", "who is a striker|if able-bodied|unless exempt"),
+    ("If the AU moves, {} member is ineligible.", "the|then the|and the|but the"),
+    ("The AU moves {} the member is ineligible.", "and|but|then"),
+    (
+        "When the AU moves to another State, {} the member is ineligible.",
+        "and|but|then",
+    ),
+    (
+        "The AU moves to another State this month {} the member is ineligible.",
+        "and|but",
+    ),
+    ("The AU moves to another State this month {} the member is ineligible.", "then"),
+    ("The AU is not closed{} only the member is ineligible.", ";|:|,"),
+    ("The individual {} the individual's household are ineligible.", "and|or"),
+    ("{} The member is ineligible.", "Note:|(2)|The AU is eligible.|The AU is;"),
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        frame.format(word)
+        for frame, words in DECIDES_ON_A_PERSON
+        for word in words.split("|")
+    ],
+)
+def test_a_quote_that_decides_on_a_person_keeps_the_refusal(text):
+    about_the_unit = "If a member is disqualified, the AU is ineligible."
+    a_condition = "An AU with a member who is disqualified cannot be eligible."
+    assert makes_a_person_eligible_or_not(text)
+    assert _issues("Household", about_the_unit, a_condition) == []
+    for excerpts in ([about_the_unit, text], [text, a_condition]):
+        (issue,) = _issues("Household", *excerpts)
+        assert "individual/person/member-scoped" in issue
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        NOTE,
+        BASIC,
+        *UNIT[:7],
+        "If the individual is ineligible, the AU is out.",
+        "Unless any member is disqualified",
+        "When the member is ineligible, the AU is out.",
+        "Even though the member is disqualified, the EDG must repay.",
+        "Although a member is ineligible, the AU is eligible.",
+        "While a member is disqualified, the AU is out.",
+        "Until the member is eligible, the AU is out.",
+        "After a member is disqualified, the AU is out.",
+        "For a person to be eligible, the AU must report.",
+        "During the time a member is disqualified, the AU is out.",
+        "For each month a member is disqualified, the AU is out.",
+        "The member who is ineligible must report.",
+        "The individual who is participating in a strike is exempt.",
+        "All members have the right to participate.",
+        "The member refuses, the AU is ineligible.",
+        "A member with a job refuses, the AU is ineligible.",
+        "The individual's household is ineligible.",
+        "An AU with one member is ineligible.",
+        "A household without a member is ineligible.",
+        "The household that has a member is ineligible.",
+        "Households that have a member are ineligible.",
+        "An AU containing a member is ineligible.",
+        "An AU of one member is ineligible.",
+        "An AU in which a member is disqualified is ineligible.",
+        "Though a member is ineligible, the AU is eligible.",
+        "Even if a member is ineligible, the AU is eligible.",
+        "A member with a job refuses, then the AU is ineligible.",
+        "The member must report the change.",
+    ],
+)
+def test_a_person_in_a_condition_is_no_decision_on_a_person(text):
+    assert not makes_a_person_eligible_or_not(text)
