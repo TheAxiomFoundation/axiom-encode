@@ -81,10 +81,11 @@ release objects' signatures, and from them:
    A reference may have a title above it in a file of its own: a row with a
    heading and no text, as that of a code whose sections stand in other files.
    When that file left B, and every row that it holds near a reference is such a
-   title, each of these rows is proven as a cited row is (``_successor_above``),
-   and the lineage rows of the two files must be twins. It makes no difference
-   whether the text below the title moved or stays. A file with any other row
-   near a reference gets no such proof.
+   title, no reference itself and below none, each of these rows is proven as a
+   cited row is (``_successor_above``), and the lineage rows of the two files
+   must be twins. It makes no difference whether the text below the title moved
+   or stays. Two such files may go to one. A file with any other row near a
+   reference gets no such proof.
 
 6. Earlier release (guard only, ``_earlier_release``): the guard's carry is
    opened for the protected base pin A. A manifest attested to another
@@ -920,7 +921,7 @@ def classify_attestation_carry(
     unverifiable: list[str] = []
     cited_successors: list[_SuccessorPair] = []
     read_rows: list[str] = []
-    # The unit's own text, and the cited texts that carry from another file.
+    # The unit's own text.
     own = [
         path
         for path in (
@@ -1334,12 +1335,12 @@ def _successor_above(
 ) -> _SuccessorPair | str | None:
     """Rule 5 for a file that left B and holds only titles above the references.
 
-    A title is a row with a heading and no text of its own. No reading takes a
-    row from this file, so ``_cited_successor`` never sees it. Each of its rows
-    near a reference is proven against its counterpart as ``_successor_pair``
-    proves the attested unit's row. Returns the pair, the reason for a refusal,
-    or None when the file is not of this kind: then ``_replaced_file_reasons``
-    decides. The caller compares the lineage rows.
+    A title is a row with a heading and no text of its own, and here it is no reference
+    and below none. No reading takes a row from this file, so ``_cited_successor`` never
+    sees it. Each of its rows near a reference is proven against its counterpart as
+    ``_successor_pair`` proves the attested unit's row. Returns the pair, the reason for
+    a refusal, or None when the file is not of this kind: then
+    ``_replaced_file_reasons`` decides. The caller compares the lineage rows.
     """
 
     path, _digest = a_file
