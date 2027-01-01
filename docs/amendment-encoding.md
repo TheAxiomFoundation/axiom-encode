@@ -71,14 +71,7 @@ a paragraph), a range around it, or a part of the Code or a whole act without a 
 number ("7 U.S.C. 2011 et seq.", "Chapter 51 is amended", "The Act of 2008 (7 U.S.C.
 2011 note) is amended") (`harness/us_code_sections.py`).
 
-So ingest must declare each amended provision of the Code. Limits: a provision that the
-act names only by a section of the amended act ("section 8 of such Act"), that it
-renumbers or moves without its number in the Code, or that it changes through words for
-the whole act without "is amended" ("In the Food and Nutrition Act of 2008, strike
-...") is not seen, nor one whose words for the whole act stand behind a section number
-("Under section 4 the provisions of such Act are amended"). A module that cites
-an act row as proof without that row among its documents gets no check of the start
-against the commencement date of the act.
+So ingest must declare each amended provision of the Code.
 
 Rows sharing a `source_path` form one amendment document; discovery selects
 the shallowest matching row and retains its metadata. For a marked bodyless
