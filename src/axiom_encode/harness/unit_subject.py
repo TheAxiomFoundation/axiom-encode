@@ -22,6 +22,7 @@ _UNIT = (
     r"|(?-i:(?:AU|EU|AG|EDG)s?|SNAP\s+case))"
 )
 # Not `must`, `may`, `can` or `has`: "The household must report the change" is a duty.
+# `_DUTY` finds the same words behind a description with a verb of its own.
 _VERB = (
     r"(?:is|are|was|does|do|will|cannot|becomes?"
     r"|remains?|loses?|meets?|continues?|qualif(?:y|ies)|fails?)\b"
@@ -55,14 +56,18 @@ _CONDITION_FIRST = re.compile(
 _RESULT_AFTER_THE_CONDITION = re.compile(
     rf",\s+(?:then\s+)?{_UNIT_AND_ITS_VERB}", re.IGNORECASE
 )
-# ", the individual is ineligible": such a clause makes the sentence one about a person.
+# ", the individual is ineligible", "but the member is not": the sentence has a result
+# for a person too.
 _RESULT_FOR_A_PERSON = re.compile(
-    r",\s+(?:(?:and|then)\s+)?(?:an?|the|that|this|such|each|every|no)\s+(?:\w+\s+){0,2}"
+    r"(?:,|\b(?:and|but))\s+(?:then\s+)?(?:an?|the|that|this|such|each|every|no)\s+(?:\w+\s+){0,2}"
     r"(?:individual|person|member|participant|applicant|recipient|client|child|student"
-    r"|alien)s?\s+(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot"
+    r"|alien)s?(?:\s+(?:who|that)\s[^.,;:]{0,120}?)?\s+(?:is|are|was|has|have|does|do|may|must|shall|will|can|cannot"
     r"|becomes?|remains?|loses?)\b",
     re.IGNORECASE,
 )
+# "Households that are denied benefits shall not be required to apply again."
+_DESCRIBED_UNIT = re.compile(rf"{_UNIT}{_DESCRIPTION}$", re.IGNORECASE)
+_DUTY = re.compile(r"\b(?:must|may|shall|should|can|ha(?:s|ve)\s+the\s+right)\b", re.I)
 _SENTENCE_END = re.compile(r"(?<=[.;!?])\s+(?=[A-Z(\"“•])|\n[ \t]*\n")
 
 
@@ -72,11 +77,14 @@ def states_a_result_for_the_unit(text: str) -> bool:
     for part in _SENTENCE_END.split(text):
         sentence = " ".join(part.split())
         if _CONDITION_FIRST.match(sentence):
-            result = _RESULT_AFTER_THE_CONDITION.search(
-                sentence
-            ) and not _RESULT_FOR_A_PERSON.search(sentence)
+            result = _RESULT_AFTER_THE_CONDITION.search(sentence)
         else:
             result = _RESULT_FOR_THE_UNIT.match(sentence)
-        if result:
-            return True
+        if not result or _RESULT_FOR_A_PERSON.search(sentence):
+            continue
+        if _DESCRIBED_UNIT.search(result.group()) and _DUTY.search(
+            sentence, result.end()
+        ):
+            continue
+        return True
     return False

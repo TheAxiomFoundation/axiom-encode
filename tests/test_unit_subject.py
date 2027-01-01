@@ -48,6 +48,11 @@ UNIT = [
     "A member is disqualified for one year. The household remains eligible.",
     "The\nhousehold is ineligible if a member is disqualified.",
     "Disqualified members\n\nThe household is ineligible.",
+    "A member is disqualified; The household remains eligible.",
+    # A duty in the condition is no duty of the unit.
+    "When a person, who must be included, is a striker, the entire AG is ineligible.",
+    "The household is ineligible if a member must repay a claim.",
+    "If a person must be included, the AG with that person is ineligible.",
 ]
 
 PERSON = [
@@ -88,11 +93,24 @@ PERSON = [
     "The household can show good cause.",
     "The family has the right to a hearing.",
     "For an individual to be eligible, the AG must meet the income limit.",
+    # The same behind a description with a verb of its own.
+    "Households that are denied benefits shall not be required to apply again.",
+    "AUs in which all members are in need may apply at the office.",
+    "Families who are reporters must report a change.",
+    "Households that are out should call the office.",
+    "Households that are out can call the office.",
+    "A household with a member who is out has the right to a hearing.",
+    "Households with a member who is out have the right to a hearing.",
+    "If a member is out, a household that is denied may apply again.",
     # The unit is one of the conditions, or the sentence has two results.
     "If an individual quits a job, the AG is receiving benefits, and there is no "
     "good cause, the individual is ineligible.",
     "If a person is a felon, the person is ineligible, the AU is eligible.",
     "If a person is a felon, the AU is eligible, and the disqualified AU member is not.",
+    "If a person is a felon, the AU is eligible but the individual is disqualified.",
+    "The AU is eligible, but the individual who refused is ineligible.",
+    "The AU is eligible and the member is ineligible.",
+    "The AU is eligible, but the member that refused to apply for a job is ineligible.",
     # Words of a person before "eligibility".
     "Individual eligibility exists when the AU is in need.",
     # A lower-case word is not a short name of a unit.
@@ -210,6 +228,17 @@ def test_a_unit_rule_with_only_sentences_about_a_person_is_refused(entity):
 def test_both_spellings_of_a_proof_text_are_read_alike(field):
     assert _issues("Household", BASIC, NOTE, field=field) == []
     assert len(_issues("Household", NOTE, field=field)) == 1
+
+
+def test_a_unit_rule_without_a_quote_is_read_from_its_source_as_before():
+    content = {
+        "format": "rulespec/v1",
+        "module": {"summary": UNIT[0]},
+        "rules": [{"name": "r", "kind": "derived", "entity": "Household"}],
+    }
+    (issue,) = find_source_scope_consistency_issues(yaml.safe_dump(content))
+
+    assert "individual/person/member-scoped" in issue
 
 
 def test_a_person_rule_from_a_sentence_about_the_unit_is_still_refused():

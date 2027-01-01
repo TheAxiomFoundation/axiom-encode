@@ -26979,7 +26979,7 @@ def _source_scope_mismatch_issues(
             if any(
                 map(states_a_result_for_the_unit, _rule_proof_source_excerpts(rule))
             ):
-                # The person is only in a condition of the unit's result.
+                # A cited sentence is about the unit; others can be about a person.
                 continue
             issues.append(
                 "Source scope mismatch: "
