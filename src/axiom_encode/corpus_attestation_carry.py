@@ -1374,7 +1374,7 @@ def _successor_above(
                 )
             # A file that A did not hold comes first; _successor_pair refuses
             # any other one, and a second holder.
-            _held, file, counterpart = min(holders, key=lambda holder: holder[:2])
+            _held, file, counterpart = min(holders, key=lambda holder: holder[0])
             b_file = (file, new_files[file])
             found = _successor_pair(
                 _row_evidence(_located(row, a_file)),

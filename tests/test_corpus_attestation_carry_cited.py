@@ -900,8 +900,9 @@ def test_a_title_above_a_cited_text_moves_with_it(tmp_path):
         {"body": "Persons who are not listed here are excluded.", "heading": None},
         {"body": None, "heading": None},
         {"body": "", "heading": " "},
+        {"body": None, "heading": 1101},
     ],
-    ids=["words of its own", "words, no heading", "nothing", "blank"],
+    ids=["words of its own", "words, no heading", "nothing", "blank", "no text"],
 )
 def test_a_row_above_a_cited_text_that_is_no_title_refuses(tmp_path, row, cited_moves):
     """A title has a heading and no text; any other row above refuses."""
@@ -1163,8 +1164,9 @@ def test_a_row_of_another_class_at_the_title_s_path_does_not_matter(tmp_path):
     assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
+@pytest.mark.parametrize("known", [True, False], ids=["unreadable", "no reader"])
 @pytest.mark.parametrize("side", ["view_a", "view_b"])
-def test_a_file_above_a_cited_text_that_cannot_be_read_refuses(tmp_path, side):
+def test_a_file_above_a_cited_text_that_cannot_be_read_refuses(tmp_path, side, known):
     """The rows are read for the proof, and then for every other rule."""
 
     def unreadable(path):
@@ -1177,7 +1179,8 @@ def test_a_file_above_a_cited_text_that_cannot_be_read_refuses(tmp_path, side):
     keys = [TEST_RELEASE_PUBLIC_KEY]
     views = {"view_a": corpus_view(tmp_path, a, keys)}
     views["view_b"] = corpus_view(tmp_path, b, keys)
-    views[side] = dataclasses.replace(views[side], row_records=unreadable)
+    reader = unreadable if known else None
+    views[side] = dataclasses.replace(views[side], row_records=reader)
     verdict = classify_attestation_carry(
         _real_attestation(tmp_path, held, UNIT),
         target=b,
@@ -1186,7 +1189,8 @@ def test_a_file_above_a_cited_text_that_cannot_be_read_refuses(tmp_path, side):
         **views,
     )
     _assert_refused(verdict)
-    assert any("not readable" in reason for reason in verdict.reasons)
+    words = "not readable" if known else "cannot be read"
+    assert any(words in reason for reason in verdict.reasons)
 
 
 def test_a_title_in_a_file_that_the_old_release_held_refuses(tmp_path):
