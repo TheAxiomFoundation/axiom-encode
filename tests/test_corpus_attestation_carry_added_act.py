@@ -265,9 +265,16 @@ def test_a_row_that_names_as_a_whole_what_holds_a_cited_text_counts(
     assert (verdict.status is CarryStatus.CARRIED) is not counts, verdict
 
 
-@pytest.mark.parametrize("field, carries", [("document", True), ("repeals", False)])
+@pytest.mark.parametrize(
+    "place, field, carries",
+    [
+        ("rules/appendix", "document", True),
+        ("rules/appendix", "repeals", False),
+        ("letters", "document", False),
+    ],
+)
 def test_a_row_in_the_document_of_a_cited_text_counts_as_an_act_only(
-    tmp_path, field, carries
+    tmp_path, place, field, carries
 ):
     """Each page names its own document, and an act on it changes it."""
 
@@ -276,7 +283,7 @@ def test_a_row_in_the_document_of_a_cited_text_counts_as_an_act_only(
     _write(tmp_path, scope, {f"{book}/page-3": {"body": "A rule."}})
     page = {"body": "Other words.", "metadata": {field: book}}
     more = ("us", "guidance", "2026-02-04-more")
-    _write(tmp_path, more, {f"{book}/appendix/page-1": page})
+    _write(tmp_path, more, {f"us/guidance/ed/loans/{place}/page-1": page})
     old = (LOANS, SIGNED_ACT, scope)
     options = {
         "old": old,
