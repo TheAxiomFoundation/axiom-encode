@@ -1,0 +1,502 @@
+"""The stated amount of an import stays while a printed limit is tested.
+
+The sentence on $10 is the one of 7 CFR 273.10(a)(1)(iii)(C). The files and the other
+sentence are made up.
+"""
+
+import hashlib
+import subprocess
+
+import pytest
+import yaml
+
+from axiom_encode.harness import stated_amounts as stated
+from axiom_encode.harness import validator_pipeline as vp
+from scripts.replay_us_failure_bundles import ReplayCase, replay_case
+from tests.test_cli import _bind_test_corpus_release
+
+CITATION = "us/manual/fns/synthetic-handbook/page-9"
+MODULE = "us:policies/fns/synthetic-handbook/page-9"
+PROVIDER = "us:policies/fns/synthetic-handbook/page-8"
+BEHIND = "us:policies/fns/synthetic-handbook/page-7"
+SHARE = (
+    "The household's allotment for the initial month is its monthly allotment "
+    "multiplied by the days left in the month and divided by 30."
+)
+TEN = (
+    "If the computation results in an allotment of less than $10, then no issuance "
+    "shall be made for the initial month."
+)
+SOURCE = f"(a) {SHARE}\n\n(b) {TEN}"
+LIMIT = "complete-source-unit:tests/boundary-unexercised"
+DAYS = f"{MODULE}#input.days_left_in_month"
+MONTHLY = {"entity": "Household", "period": "Month"}
+USD = {"dtype": "Money", "unit": "USD"}
+
+
+def rule(name, formula, sentence="", *, kind="derived", **fields):
+    atoms = [
+        {
+            "path": "versions[0].formula",
+            "kind": "amount" if kind == "parameter" else "formula",
+            "source": {"corpus_citation_path": CITATION, "excerpt": sentence},
+        }
+    ]
+    found = {
+        "name": name,
+        "kind": kind,
+        **(MONTHLY if kind == "derived" else {}),
+        **USD,
+        "source": "synthetic",
+        "metadata": {"proof": {"atoms": atoms if sentence else []}},
+        "versions": [{"effective_from": "2026-01-01", "formula": formula}],
+        **fields,
+    }
+    return {key: value for key, value in found.items() if value is not None}
+
+
+def fact(name, **fields):
+    return {"name": name, **MONTHLY, **USD, **fields}
+
+
+def file(rules, inputs=(), imports=(), **fields):
+    return {
+        "format": "rulespec/v1",
+        "module": {"summary": "Synthetic test."},
+        "imports": list(imports),
+        "inputs": list(inputs),
+        "rules": list(rules),
+        **fields,
+    }
+
+
+def text(payload):
+    return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
+
+
+def provider(formula="income_of_household + extra_amount", **fields):
+    """The file with the monthly allotment; it imports one from another file."""
+    return file(
+        [rule("monthly_allotment", formula)],
+        [fact("income_of_household")],
+        [f"{BEHIND}#extra_amount"],
+        **fields,
+    )
+
+
+def behind(formula="supplement", facts=("supplement",), **fields):
+    return file([rule("extra_amount", formula)], map(fact, facts), **fields)
+
+
+def files(first=None, second=None):
+    return {
+        PROVIDER: text(first or provider()),
+        BEHIND: text(second or behind()),
+    }
+
+
+def hands_on(content, name="monthly_allotment_here", imported="monthly_allotment"):
+    """A rule that is exactly the import, with the import's hash in its proof."""
+    found = rule(name, imported, SHARE)
+    target = f"{PROVIDER}#{imported}"
+    digest = f"sha256:{hashlib.sha256(content.encode()).hexdigest()}"
+    found["metadata"]["proof"]["atoms"].append(
+        {
+            "path": "versions[0].formula",
+            "kind": "import",
+            "import": {"target": target, "output": imported, "hash": digest},
+        }
+    )
+    return found
+
+
+def unit(context, *, less="<", limit="10"):
+    return file(
+        [
+            rule("least_allotment", limit, TEN, kind="parameter"),
+            hands_on(context[PROVIDER]),
+            rule(
+                "allotment_by_days",
+                "monthly_allotment_here * days_left_in_month / 30",
+                SHARE,
+            ),
+            rule(
+                "allotment_is_too_small",
+                f"allotment_by_days {less} least_allotment",
+                TEN,
+                dtype="Judgment",
+                unit=None,
+            ),
+            rule(
+                "allotment_issued",
+                "if allotment_is_too_small: 0 else: allotment_by_days",
+                TEN,
+            ),
+        ],
+        [
+            {
+                "name": "days_left_in_month",
+                **MONTHLY,
+                "dtype": "Count",
+            }
+        ],
+        [f"{PROVIDER}#monthly_allotment"],
+        module={
+            "summary": "Synthetic test.",
+            "source_verification": {"corpus_citation_path": CITATION},
+        },
+    )
+
+
+def case(monthly, days=1):
+    """A month with this allotment: its income, and what the file gives for it."""
+    share = round(monthly * days / 30, 6)
+    return {
+        "name": f"{monthly} for {days} days",
+        "period": "2026-05",
+        "input": {
+            f"{PROVIDER}#input.income_of_household": monthly - 1,
+            f"{BEHIND}#input.supplement": 1,
+            DAYS: days,
+        },
+        "output": {
+            f"{MODULE}#monthly_allotment_here": monthly,
+            f"{MODULE}#allotment_by_days": share,
+            f"{MODULE}#allotment_is_too_small": "holds" if share < 10 else "not_holds",
+            f"{MODULE}#allotment_issued": 0 if share < 10 else share,
+        },
+    }
+
+
+BELOW, NEARLY, TEN_DOLLARS, ABOVE = case(150), case(299.7), case(300), case(330, 10)
+CASES = [BELOW, NEARLY, TEN_DOLLARS, ABOVE]
+
+
+def checks(context=None, cases=CASES, payload=None):
+    context = context or files()
+    result = replay_case(
+        ReplayCase(
+            case_id="stated-amounts",
+            run_id="synthetic",
+            citation=CITATION,
+            module_path=f"{MODULE.replace(':', '/')}.yaml",
+            candidate=text(payload or unit(context)),
+            tests=text(list(cases)),
+            source=SOURCE,
+            source_metadata=None,
+            policy_prefix="us",
+            context=context,
+        )
+    )
+    assert result["error"] is None, result
+    return {
+        str(issue.check)
+        for issue in result["issues"]
+        if "complete-source-unit:tests/" in str(issue.check)
+    }
+
+
+def test_ten_dollars_with_a_stated_import_shows_the_limit():
+    assert checks() == set()
+    assert LIMIT not in checks(cases=[TEN_DOLLARS, ABOVE])
+
+
+@pytest.mark.parametrize("cases", [[NEARLY, ABOVE], [BELOW, ABOVE], [BELOW, NEARLY]])
+def test_a_case_at_ten_dollars_is_still_needed(cases):
+    assert LIMIT in checks(cases=cases)
+
+
+@pytest.mark.parametrize("changed", [{"less": "<="}, {"limit": "9"}, {"limit": "11"}])
+def test_a_file_with_another_limit_stays_refused(changed):
+    context = files()
+    assert LIMIT in checks(context, payload=unit(context, **changed))
+
+
+READS_DAYS = {
+    "a formula": provider("income_of_household + days_left_in_month"),
+    "one branch": provider("if days_left_in_month > 40: 0 else: income_of_household"),
+    "an older version": file(
+        [
+            rule(
+                "monthly_allotment",
+                "",
+                versions=[
+                    {"effective_from": "2020-01-01", "formula": "days_left_in_month"},
+                    {"effective_from": "2026-01-01", "formula": "income_of_household"},
+                ],
+            )
+        ],
+        [fact("income_of_household")],
+    ),
+    "another rule": file(
+        [
+            rule("monthly_allotment", "income_of_household"),
+            rule("unused_amount", "days_left_in_month"),
+        ],
+        [fact("income_of_household")],
+    ),
+    "a listed fact": file(
+        [rule("monthly_allotment", "income_of_household")],
+        [fact("income_of_household"), fact("days_left_in_month")],
+    ),
+    "a description": provider(module={"summary": "See days_left_in_month."}),
+}
+
+
+@pytest.mark.parametrize("first", READS_DAYS.values(), ids=READS_DAYS)
+def test_a_fact_that_the_imported_file_names_changes_nothing(first):
+    assert LIMIT in checks(files(first))
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        behind("supplement + days_left_in_month"),
+        behind(facts=["supplement", "days_left_in_month"]),
+    ],
+)
+def test_a_fact_that_a_file_two_away_names_changes_nothing(second):
+    assert LIMIT in checks(files(second=second))
+
+
+def without_the_value(found):
+    del found["output"][f"{MODULE}#monthly_allotment_here"]
+
+
+def with_a_list(found):
+    found["output"][f"{MODULE}#monthly_allotment_here"] = [150]
+
+
+@pytest.mark.parametrize("spoil", [without_the_value, with_a_list])
+@pytest.mark.parametrize("place", [0, 2])
+def test_every_case_has_to_state_the_amount(spoil, place):
+    cases = yaml.safe_load(text(CASES))
+    spoil(cases[place])
+    assert LIMIT in checks(cases=cases)
+
+
+def changed_rule(payload, **fields):
+    next(r for r in payload["rules"] if r["name"] == "monthly_allotment_here").update(
+        fields
+    )
+
+
+def version(formula, **fields):
+    return {"effective_from": "2026-01-01", "formula": formula, **fields}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"versions": [version("monthly_allotment + 0")]},
+        {"versions": [version("max(0, monthly_allotment)")]},
+        {
+            "versions": [
+                version("0", effective_from="2020-01-01", effective_to="2025-12-31"),
+                version("monthly_allotment"),
+            ]
+        },
+        {"versions": [version("monthly_allotment", default=0)]},
+        {"rounding": {"mode": "down", "increment": 1}},
+        {"default": 0},
+        {"dtype": "Text", "unit": None},
+    ],
+)
+def test_the_rule_has_to_be_exactly_the_import(fields):
+    context = files()
+    payload = unit(context)
+    changed_rule(payload, **fields)
+    assert LIMIT in checks(context, payload=payload)
+
+
+def test_each_version_may_be_the_import():
+    context = files()
+    payload = unit(context)
+    earlier = {"effective_from": "2020-01-01", "effective_to": "2025-12-31"}
+    versions = [version("monthly_allotment", **earlier), version("monthly_allotment")]
+    changed_rule(payload, versions=versions)
+    assert checks(context, payload=payload) == set()
+
+
+def test_one_rule_hands_the_import_on():
+    context = files()
+    payload = unit(context)
+    payload["rules"].append(hands_on(context[PROVIDER], "the_same_again"))
+    cases = yaml.safe_load(text(CASES))
+    for found in cases:
+        found["output"][f"{MODULE}#the_same_again"] = found["output"][
+            f"{MODULE}#monthly_allotment_here"
+        ]
+    assert LIMIT in checks(context, cases, payload)
+
+
+def test_the_proof_names_the_imported_file_as_it_is():
+    context = files()
+    payload = unit(files(provider(module={"summary": "An older text."})))
+    assert LIMIT in checks(context, payload=payload)
+
+
+def import_in_the_proof(payload):
+    atoms = payload["rules"][1]["metadata"]["proof"]["atoms"]
+    return next(atom["import"] for atom in atoms if "import" in atom)
+
+
+@pytest.mark.parametrize("name", ["monthly_allotment", "extra_amount"])
+def test_the_proof_names_the_file_that_is_imported(name):
+    """The allotment reads the days; the file that the proof names doesn't."""
+    context = files(READS_DAYS["a formula"])
+    payload = unit(context)
+    payload["imports"].append(f"{BEHIND}#extra_amount")
+    digest = hashlib.sha256(context[BEHIND].encode()).hexdigest()
+    import_in_the_proof(payload).update(
+        target=f"{BEHIND}#{name}", hash=f"sha256:{digest}"
+    )
+    assert LIMIT in checks(context, payload=payload)
+
+
+def test_the_proof_names_one_import():
+    context = files()
+    payload = unit(context)
+    other = {**import_in_the_proof(payload), "output": "extra_amount"}
+    payload["rules"][1]["metadata"]["proof"]["atoms"].append(
+        {"path": "versions[0].formula", "kind": "import", "import": other}
+    )
+    assert LIMIT in checks(context, payload=payload)
+
+
+def test_every_file_behind_the_import_has_to_be_there():
+    context = files()
+    payload = unit(context)
+    del context[BEHIND]
+    assert LIMIT in checks(context, payload=payload)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        text(behind()) + "rules: []\n",
+        text(behind(module={"summary": "x", "kind": "composition"})),
+        text(behind()) + "imports: one\n",
+        text(behind()).replace("rules:\n- name:", "rules:\n- <<: {a: 1}\n  name:"),
+        "- a list\n",
+        "rules: [",
+    ],
+)
+def test_a_file_that_is_not_read_plainly_changes_nothing(second):
+    assert LIMIT in checks(files() | {BEHIND: second})
+
+
+@pytest.mark.parametrize("name", ["allotment_by_days", "allotment_is_too_small"])
+def test_the_import_names_no_rule_of_the_file(name):
+    """The engine reads all files with one list of names."""
+    assert LIMIT in checks(files(provider(f"income_of_household + {name}")))
+
+
+def test_no_third_file_gives_a_name_that_the_import_reads():
+    third = "us:policies/fns/synthetic-handbook/page-6"
+    context = files(second=behind("supplement + bonus"))
+    payload = unit(context)
+    payload["imports"].append(f"{third}#other")
+    other = [rule("other", "1"), rule("bonus", "days_left_in_month")]
+    assert LIMIT in checks(context | {third: text(file(other))}, payload=payload)
+    # Without the rule `bonus`, the third file has no part in the import.
+    context[third] = text(file(other[:1] + [rule("prize", "days_left_in_month")]))
+    assert LIMIT not in checks(context, payload=payload)
+
+
+def test_a_record_that_sets_a_name_behind_the_import_changes_nothing():
+    context = files()
+    payload = unit(context)
+    record = {"type": "sets", "target": f"{BEHIND}#input.supplement"}
+    payload["rules"].append(
+        rule("supplement_here", "days_left_in_month", source_relation=record)
+    )
+    assert LIMIT in checks(context, payload=payload)
+
+
+def test_only_the_limit_changes(monkeypatch):
+    """Without a case below $10 the sentence still lacks its own evidence."""
+    few = [TEN_DOLLARS, ABOVE]
+    formula = "complete-source-unit:tests/formula-branch-unwitnessed"
+    assert checks(cases=few) == {formula}
+    monkeypatch.setattr(stated, "_stated", lambda *_: {})
+    assert checks(cases=few) == {formula, LIMIT}
+    assert checks() == {LIMIT}
+
+
+def test_the_names_of_a_fact():
+    amounts = stated.StatedAmounts({"here": frozenset({"income", "input"})})
+    values = {"here": 300, "other": 1}
+    assert amounts.kept({"us:a#input.days", "input.days", "days"}, values) == {
+        "here": 300
+    }
+    assert amounts.kept({"us:a#input.income", "input.income", "income"}, values) == {}
+    assert amounts.kept({"us:a#input.odd-name", "odd-name"}, values) == {}
+    assert amounts.kept({"days"}, {}) == {}
+
+
+# Files on disk, as the validator finds them.
+
+
+def on_disk(tmp_path, context, payload, cases, *, engine=None):
+    root = tmp_path.resolve()
+    checkout = root / "rulespec-us"
+    paths = {**context, MODULE: text(payload)}
+    for address, content in paths.items():
+        path = checkout / f"{address.replace(':', '/')}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    path = checkout / f"{MODULE.replace(':', '/')}.yaml"
+    path.with_suffix(".test.yaml").write_text(text(cases))
+    release = _bind_test_corpus_release(
+        checkout, root / "axiom-corpus", citation_path=CITATION, body=SOURCE
+    )
+    user = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    for arguments in (["init", "-q"], ["add", "."], [*user, "commit", "-qm", "x"]):
+        subprocess.run(["git", *arguments], cwd=checkout, check=True)
+    return path, vp.ValidatorPipeline(
+        checkout / "us",
+        engine or root / "axiom-rules-engine",
+        local_corpus_release=release,
+        enable_oracles=False,
+        max_workers=1,
+        require_complete_source_unit=True,
+        source_citation_path=CITATION,
+    )
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_the_validator_follows_the_imports_on_disk(tmp_path, missing):
+    context = files()
+    payload = unit(context)
+    if missing:
+        del context[BEHIND]
+    path, pipeline = on_disk(tmp_path, context, payload, CASES)
+    issues = pipeline._complete_source_unit_issues(
+        path.read_text(),
+        validation_source_texts={CITATION: SOURCE},
+        test_cases=CASES,
+        rules_file=path,
+    )
+    assert (LIMIT in {getattr(issue, "check", None) for issue in issues}) is missing
+
+
+@pytest.mark.parametrize("wrong", [False, True])
+def test_the_engine_refuses_a_wrong_stated_amount(tmp_path, real_engine, wrong):
+    context = files()
+    cases = yaml.safe_load(text(CASES))
+    if wrong:
+        # The household gets $150, and the case says $300.
+        cases[2]["input"][f"{PROVIDER}#input.income_of_household"] = 149
+    path, pipeline = on_disk(
+        tmp_path, context, unit(context), cases, engine=real_engine.root
+    )
+    with (
+        vp._authoritative_corpus_scope(pipeline.local_corpus_release),
+        vp._authoritative_rulespec_dependency_scope(()),
+    ):
+        issues = pipeline._run_rulespec_ci(path).issues
+    failed = [str(issue) for issue in issues if str(issue).startswith("Test case")]
+    assert any("monthly_allotment_here" in issue for issue in failed) is wrong
+    assert bool(failed) is wrong
+    assert LIMIT not in {getattr(issue, "check", None) for issue in issues}

@@ -2599,6 +2599,32 @@ also looks at whether one household in the cases has both kinds of person, how o
 share is applied, also in a rule that the formula reads, and whether an imported rule
 that the condition reads changes between the dates of the cases.
 
+**A printed limit beside the stated amount of an import.** For
+`complete-source-unit:tests/boundary-unexercised`, a case at a printed limit has to turn
+on one of its facts: the check changes the fact and works the case out again. An imported
+amount has no value of its own there. In "If the computation results in an allotment of
+less than $10, then no issuance shall be made for the initial month" (7 CFR
+273.10(a)(1)(iii)(C)) the allotment for the full month comes from another file. Its stated
+amount stays while the check changes the fact (`harness/stated_amounts.py`) if all of this
+holds:
+
+- One rule of the file is exactly the import: a number, whose whole formula is the
+  imported name in every version, without a field such as `rounding`. Its proof names this
+  one import and the hash of the file as it is. No other rule hands the same import on.
+- Every case of the file states that rule's value as one number. The engine works the
+  value out from the other file in each case, so a wrong one fails there.
+- The changed fact has no part in the import. The check looks up every file behind it,
+  through all `imports`, and finds the fact's name in none of them, at any place, a
+  description included. The same goes for the name of each rule of this file, and of each
+  rule of a file that isn't behind the import, since the engine reads all of them with one
+  list of names.
+
+If a file behind the import is missing, is a composition or isn't read plainly (a name
+that stands twice, a merged key), nothing changes. The same goes for a fact with a common
+name that one of the files happens to use, and for a rule that compares the amount and reads
+an imported yes or no beside it. Pairs of cases, rounding and formulas are checked as before.
+Whoever reviews the file checks that the import is the amount that the sentence means.
+
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
 "adjusted gross income (or, if greater, earned income)". For

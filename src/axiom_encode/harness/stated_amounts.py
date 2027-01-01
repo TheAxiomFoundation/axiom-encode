@@ -1,0 +1,270 @@
+"""Keep the stated amount of an import while a printed limit is tested.
+
+The check on printed limits changes one fact of a case and works the case out again.
+Nothing here works out another file's result. If a rule of the file is exactly that
+result, every case states its value, and the engine compares it with what the other file
+gives. So the value can stay as long as the changed fact has no part in it. That's
+settled by names: the engine reads a file and all its imports with one list of names, so
+what stands behind the result can only read the fact if its name, or the name of a rule
+that reads it, stands somewhere in one of those files.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import hashlib
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import yaml
+
+from .imported_judgment_resolution import _VERSION_FIELDS, PLAIN_RULE_FIELDS
+
+#: Gives the path and the text for an item of ``imports`` in the file at a path. ``None``
+#: as the path is the file under test, and ``None`` as the answer is a missing file.
+FindImport = Callable[[str, str | None], tuple[str, str] | None]
+
+_FIND: contextvars.ContextVar[FindImport | None] = contextvars.ContextVar(
+    "find_import", default=None
+)
+_NUMBERS = frozenset({"Money", "Decimal", "Rate", "Count", "Integer"})
+_NAME = re.compile(r"[^\W\d]\w*")
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _NotSettled(Exception):
+    """A file is missing or can't be read the way that the engine reads it."""
+
+
+@dataclass(frozen=True)
+class StatedAmounts:
+    """Each rule that hands a stated import on, with every word behind the import."""
+
+    words: Mapping[str, frozenset[str]]
+
+    def kept(self, changed: set[str], values: Mapping[str, Any]) -> dict[str, Any]:
+        """The values that a change of this one fact leaves as they are."""
+
+        names = {name for name in changed if _NAME.fullmatch(name)}
+        if not names:
+            return {}
+        return {
+            rule: values[rule]
+            for rule, words in self.words.items()
+            if rule in values and not names & words
+        }
+
+
+@contextlib.contextmanager
+def import_finder_scope(find: FindImport | None) -> Iterator[None]:
+    """Let the check on printed limits read the files behind an import."""
+
+    token = _FIND.set(find)
+    try:
+        yield
+    finally:
+        _FIND.reset(token)
+
+
+@dataclass(frozen=True)
+class _File:
+    digest: str
+    imports: tuple[str, ...]
+    #: Every word at any place, descriptions and quotes too.
+    words: frozenset[str]
+    #: The names of its rules, and of each rule that a record of it sets.
+    defines: frozenset[str]
+
+
+def _pairs(node: yaml.Node) -> list[tuple[str, yaml.Node]]:
+    if not isinstance(node, yaml.MappingNode):
+        raise _NotSettled
+    pairs = [(key.value, value) for key, value in node.value]
+    names = [name for name, _value in pairs]
+    if not all(isinstance(n, str) and n != "<<" for n in names):
+        raise _NotSettled
+    if len(set(names)) != len(names):
+        raise _NotSettled
+    return pairs
+
+
+def _items(node: yaml.Node | None) -> list[yaml.Node]:
+    if node is None or (
+        isinstance(node, yaml.ScalarNode) and node.tag.endswith("null")
+    ):
+        return []
+    if not isinstance(node, yaml.SequenceNode):
+        raise _NotSettled
+    return node.value
+
+
+def _name(address: str) -> str:
+    """The name that the engine reads: `days` for `us:statutes/7/1#input.days`."""
+
+    return re.split(r"[#./]", address.strip())[-1]
+
+
+def _text(node: yaml.Node) -> str:
+    if not isinstance(node, yaml.ScalarNode):
+        raise _NotSettled
+    return node.value.strip()
+
+
+def _read(text: str) -> _File:
+    """Read a file as it's written, so that no word gets lost as a date or a yes."""
+
+    root = yaml.compose(text, Loader=_LOADER)
+    fields = dict(_pairs(root))
+    if "module" in fields and "kind" in dict(_pairs(fields["module"])):
+        # A composition has rules that no import names.
+        raise _NotSettled
+    defines = set()
+    for rule in _items(fields.get("rules")):
+        parts = dict(_pairs(rule))
+        defines.add(_text(parts["name"]))
+        if "source_relation" in parts:
+            target = dict(_pairs(parts["source_relation"])).get("target")
+            defines |= {_name(_text(target))} if target else set()
+    words, pending, seen = set(), [root], set()
+    while pending:
+        node = pending.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.ScalarNode):
+            words.update(_NAME.findall(node.value))
+        elif isinstance(node, yaml.MappingNode):
+            pending += [part for pair in node.value for part in pair]
+        else:
+            pending += node.value
+    return _File(
+        f"sha256:{hashlib.sha256(text.encode()).hexdigest()}",
+        tuple(_text(item) for item in _items(fields.get("imports"))),
+        frozenset(words),
+        frozenset(defines),
+    )
+
+
+class _Program:
+    """The files that a list of imports leads to, at any depth."""
+
+    def __init__(self, find: FindImport):
+        self._find = find
+        self.files: dict[str, _File] = {}
+
+    def paths(self, items: Sequence[str]) -> list[str]:
+        """The path of each of these imports and of everything behind them."""
+
+        found: list[str] = []
+        queue: list[tuple[str, str | None]] = [(item, None) for item in items]
+        for item, importer in queue:
+            file = self._find(item, importer)
+            if file is None:
+                raise _NotSettled
+            path, text = file
+            if path in found:
+                continue
+            found.append(path)
+            if path not in self.files:
+                self.files[path] = _read(text)
+            queue += [(other, path) for other in self.files[path].imports]
+        return found
+
+
+def _handed_on(
+    rule: Mapping[str, Any], imports: Sequence[str]
+) -> tuple[str, str] | None:
+    """The import that is a rule's whole formula in every version, and its hash."""
+
+    from .source_completeness import _rule_external_imports
+
+    versions = rule.get("versions")
+    if (
+        rule.get("dtype") not in _NUMBERS
+        or not set(rule) <= PLAIN_RULE_FIELDS
+        or not isinstance(versions, list)
+        or not all(isinstance(v, dict) and set(v) <= _VERSION_FIELDS for v in versions)
+    ):
+        return None
+    named = set().union(*_rule_external_imports(dict(rule)).values())
+    if len(named) != 1:
+        return None
+    ((target, name, digest),) = named
+    formulas = {str(version.get("formula")).strip() for version in versions}
+    if formulas != {name} or target not in imports or _name(target) != name:
+        return None
+    return target, digest
+
+
+def _states(case: object, rule: str) -> bool:
+    from .source_completeness import (
+        _rulespec_runtime_decimal,
+        _test_case_asserted_output_value,
+    )
+
+    if not isinstance(case, dict):
+        return False
+    value = _test_case_asserted_output_value(case, rule)
+    return _rulespec_runtime_decimal(value) is not None
+
+
+def _stated(
+    payload: Mapping[str, Any], cases: Sequence[object], find: FindImport
+) -> dict[str, frozenset[str]]:
+    rules, imports = payload.get("rules") or [], payload.get("imports") or []
+    handing = {
+        str(rule["name"]): found
+        for rule in rules
+        if (found := _handed_on(rule, imports))
+    }
+    uses = Counter(target for target, _digest in handing.values())
+    handing = {
+        name: (target, digest)
+        for name, (target, digest) in handing.items()
+        if uses[target] == 1 and cases and all(_states(case, name) for case in cases)
+    }
+    if not handing:
+        return {}
+    program = _Program(find)
+    everything = program.paths(imports)
+    targets = [(rule.get("source_relation") or {}).get("target") for rule in rules]
+    defined_here = {str(rule["name"]).strip() for rule in rules} | {
+        _name(str(target)) for target in targets if target
+    }
+    settled = {}
+    for name, (target, digest) in handing.items():
+        behind = program.paths([target])
+        words = frozenset().union(*(program.files[path].words for path in behind))
+        elsewhere = defined_here.union(
+            *(program.files[path].defines for path in everything if path not in behind)
+        )
+        if program.files[behind[0]].digest == digest and not words & elsewhere:
+            settled[name] = words
+    return settled
+
+
+def stated_amounts(
+    payload: Mapping[str, Any] | None, cases: Sequence[object]
+) -> StatedAmounts | None:
+    """The stated amounts of a file, or ``None`` if there are none or it isn't settled."""
+
+    find = _FIND.get()
+    if find is None or not payload:
+        return None
+    with contextlib.suppress(
+        _NotSettled,
+        yaml.YAMLError,
+        OSError,
+        ValueError,
+        TypeError,
+        LookupError,
+        AttributeError,
+        RecursionError,
+    ):
+        if words := _stated(payload, cases, find):
+            return StatedAmounts(words)
+    return None
