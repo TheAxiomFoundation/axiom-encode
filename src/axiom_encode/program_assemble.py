@@ -180,6 +180,7 @@ from axiom_encode.program_forms import (
     address,
     is_a_day,
     load_law_file,
+    load_strictly,
 )
 from axiom_encode.program_formula_use import (
     MONEY,
@@ -447,7 +448,7 @@ def _string(value: Any, where: str) -> str:
 def load_slot_map(path: Path) -> SlotMap:
     raw_bytes = path.read_bytes()
     try:
-        raw = yaml.safe_load(raw_bytes) or {}
+        raw = load_strictly(raw_bytes) or {}
     except (yaml.YAMLError, ValueError) as exc:  # ValueError: a day like 2027-02-30
         raise AssembleError(f"the slot map cannot be read: {exc}") from exc
     if not isinstance(raw, Mapping):
@@ -1138,8 +1139,14 @@ def _set(
         old, new = rules.get(target), rules.get(value)
         if len(by) > 1:
             refs = sorted(rule.ref for rule in by)
-            why = f"{' and '.join(refs)} set it, and only one can: load one of these "
-            why += f"pages, and name each other one under unfilled, {_LEFT_OUT}"
+            why = f"{' and '.join(refs)} set it, and only one can: "
+            if len({rule.module for rule in by}) == 1:
+                why += "have that page encoded again with one record for this rule"
+            else:
+                why += "load one of these pages, and name each other one under "
+                why += f"unfilled, {_LEFT_OUT}. If the program needs more than one of "
+                why += "them, no request can do it: each other one has to be encoded "
+                why += "again without its record for this rule"
         elif old is None or new is None or new.module != by[0].module:
             why = f"{by[0].ref} sets it to {value}: the program has to load the first one, "
             why += "and the second one has to stand in the file that sets it"
@@ -1246,30 +1253,40 @@ def _years_without(
     years: Years,
     days: tuple[str, str],
 ) -> Iterator[Refusal]:
-    """A record in the file of one year leaves a rule to a page for this year only. So
-    each declared year of this file that the program covers has to have one."""
+    """A record in the file of one year is about this year only. So each declared year
+    that the program covers has to have one: in the page's file the record that sets the
+    rule, and in the law's file the one that leaves it to a page."""
+
+    def covered(file: str) -> Iterator[tuple[str, list[Rule]]]:
+        for item in years.series:
+            if any(file in period.modules for period in item.periods):
+                for period in item.periods:
+                    if str(period.start) <= days[1] and days[0] <= str(period.end):
+                        files = (modules.get(target) for target in period.modules)
+                        yield (
+                            period.label,
+                            [rule for one in files if one for rule in one.rules],
+                        )
 
     for place, page in sorted(loaded.setters.items()):
         file, copies = page.record.partition("#")[0], years.copies(place)
-        for period in (
-            period
-            for item in years.series
-            if any(file in period.modules for period in item.periods)
-            for period in item.periods
-        ):
-            if str(period.end) < days[0] or days[1] < str(period.start):
-                continue
-            if not any(
-                rule.leaves in copies
-                for target in period.modules
-                if target in modules
-                for rule in modules[target].rules
-            ):
+        for label, rules in covered(page.module):
+            if not any(rule.sets and rule.sets[0] in copies for rule in rules):
+                yield Refusal(
+                    place,
+                    "set",
+                    f"{page.ref} sets it, and the page's files for {label} have no "
+                    "sets record for it: have them encoded with one first. If the page "
+                    "doesn't set it on these days, the program has to answer for other "
+                    "days only",
+                )
+        for label, rules in covered(file):
+            if not any(rule.leaves in copies for rule in rules):
                 yield Refusal(
                     place,
                     "set",
                     f"{page.ref} sets it and rests on {page.record}, and the law's "
-                    f"files for {period.label} have no delegates record for it: have "
+                    f"files for {label} have no delegates record for it: have "
                     "them encoded with one first. If the law of these days has none, "
                     "the program has to answer for other days only",
                 )
@@ -2617,10 +2634,14 @@ def _forgotten(
                     pages.setdefault(read, set()).add(target)
     # A loaded page either took effect or has a refusal of its own.
     done = {*loaded.setters, *(place for place, _ in loaded.not_set)}
+    named = {(item.slot, item.unit) for item in slot_map.unfilled}
     for item in slot_map.unfilled:
         if not item.leaves_out_a_page:
             continue
-        if item.unit not in pages.get(item.slot, ()):
+        if item.unit in loaded.scoped:
+            why = f"unfilled names {item.unit} for it, and the program loads that page"
+            yield Refusal(item.slot, "set", why)
+        elif item.unit not in pages.get(item.slot, ()):
             why = f"unfilled names {item.unit} for it, and that is no page of "
             why += (
                 f"{' or '.join(own)} that sets this rule on a day on which an output "
@@ -2642,6 +2663,8 @@ def _forgotten(
         else:
             why = f"{sets}, and the program loads none of them: load one, and name "
             why += f"each other one under unfilled, {_LEFT_OUT}"
+        if any((place, one) in named for one in targets):
+            why += ". A reason isn't enough while no other page is loaded for this rule"
         if outside := sorted(one for one in targets if not _in_a_root(one)):
             roots = ", ".join(sorted(RULESPEC_ATOMIC_MODULE_ROOTS))
             why += f". A program loads files of the folders {roots} only, and so not "
@@ -3593,7 +3616,7 @@ def _said(report: Mapping[str, Any]) -> list[str]:
     return [
         *(
             f"request: unfilled {item['slot']}, {item['unit']}"
-            + (f": {item['note']}" if item["note"] else "")
+            + (f": {' '.join(item['note'].split())}" if item["note"] else "")
             for item in request["unfilled"]
         ),
         *(

@@ -83,7 +83,7 @@ Anything more is refused, a changed companion test included. The functions that 
 
 **The record behind it.** `source_relation.basis.delegation` cites a `delegates` record. It stands in another loaded file of the rule’s own jurisdiction and names exactly the rule that is replaced. If the law’s file has no such record, that file has to be encoded with one first. The `authority` field isn’t checked. The generated program loads the file it cites, and `--check` checks that file’s signature.
 
-**Records of several years.** The assembler looks in the original files, so a page may cite either copy of a delegation repeated in two loaded years in the pool. Two yearly pages cite the same copy. If the cited file is a year of a declared series, each declared year that the program covers needs a record about this rule. An older file that no series declares isn’t compared with a later one. The shared year join compares a repeated record’s target and delegation citation as written. For example, two years may both cite `law#gives` or both cite `law.yaml#gives`. Mixing those spellings produces the join’s existing refusal. When each year names its own local parameter in `restates.value`, use `module#rule` without `.yaml`. The join maps those two different module addresses to the first year’s parameter.
+**Records of several years.** The assembler looks in the original files, so a page may cite either copy of a delegation repeated in two loaded years in the pool. Two yearly pages cite the same copy. If the cited file is a year of a declared series, each declared year that the program covers needs a record about this rule. The same holds for a page with a file for each year: each of these files needs its own `sets` record about the rule. An older file that no series declares isn’t compared with a later one. The shared year join compares a repeated record’s target and delegation citation as written. For example, two years may both cite `law#gives` or both cite `law.yaml#gives`. Mixing those spellings produces the join’s existing refusal. When each year names its own local parameter in `restates.value`, use `module#rule` without `.yaml`. The join maps those two different module addresses to the first year’s parameter.
 
 The assembler accepts the file’s `.yaml` suffix in delegation and restatement addresses. It refuses the suffix in `sets.target` and `sets.value`. An omitted page still counts under either spelling.
 
@@ -102,13 +102,15 @@ unfilled:
     note: Why this page does not count for the program.
 ```
 
-One entry is for one page and one rule. It is refused if that page does not set that rule on a day of the program. The assembler checks a page’s replacements when it loads the page.
+One entry is for one page and one rule. It is refused if that page does not set that rule on a day of the program, or if the program loads the page. The reason alone isn’t enough: as long as no other page is loaded for the rule, the program needs this one. The assembler checks a page’s replacements when it loads the page.
+
+If a program needs two pages that set the same rule, no request can do it. One of them has to be encoded again without its record for this rule.
 
 ### What a request may name
 
 A program loads files of its own State and of its country, and no others. That includes imports and declared years.
 
-Each entry of `pool` and `report_unread` is the address of a file or a folder, such as `us-xx:policies/agency/manual`: without `.yaml`, without the name of a rule and without a slash at the end. It has to match a file that the assembler reads.
+Each entry of `pool` and `report_unread` is the address of a file or a folder, such as `us-xx:policies/agency/manual`: without `.yaml`, without the name of a rule and without a slash at the end. It has to match a file that the assembler reads. A key may stand only once in a table of the request.
 
 The output and the report repeat what the request says under `unfilled` and `acknowledged_incomplete`. They also name a file under `report_unread` that works out a fact the program asks for.
 
