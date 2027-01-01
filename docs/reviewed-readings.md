@@ -379,6 +379,8 @@ At four kinds of places the check asks a file for something that it can't have:
 
 An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else. Only
 the entry for a printed amount takes away several demands, all on its own sentence.
+An entry for a condition, a list or a printed amount counts only if every import of the file names
+its result, as in `us:regulations/7-cfr/273/5/b#snap_student_exempt`, and none names a whole file.
 `text` is the whole condition as the check cut it out, or the printed number as the check reads
 it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. An
 entry on a whole percentage changes nothing either if the page breaks it over two lines. In
