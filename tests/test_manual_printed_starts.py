@@ -50,9 +50,14 @@ def test_the_three_pages_of_the_issue(text, start):
     unit = evidence(stated_metadata=stated)
     assert sde.start_basis(unit, day, source_text=text) == "metadata"
     assert basis("The rule.", day, proof_texts=(text,)) == "printed"
-    # Only a manual is read this way; a unit with a manual page is one.
+    # Only a manual is read this way; a unit with a manual page is one. A policy or
+    # guidance unit needs a start form (test_manual_start_forms.py): "prior to" is
+    # none.
     for path in (STATUTE, REGULATION, POLICY, "us/guidance/usda/fns/cola"):
-        for paths, expected in (((path,), "printed"), ((path, MANUAL), None)):
+        alone = "printed"
+        if text == OLD_RULE and path not in (STATUTE, REGULATION):
+            alone = None
+        for paths, expected in (((path,), alone), ((path, MANUAL), None)):
             unit = evidence(unit_citation_paths=paths)
             assert sde.start_basis(unit, day, source_text=text) == expected
 
@@ -60,13 +65,10 @@ def test_the_three_pages_of_the_issue(text, start):
 @pytest.mark.parametrize(
     ("text", "start"),
     [
-        # Page stamps of state manuals: Tennessee (with the ligature of the stored
-        # text), Pennsylvania, Alabama and Arizona. The stamps of Missouri and North
-        # Carolina do not say what their date is (test_start_date_title_line.py).
+        # The effective-date stamp of a Tennessee page (with the ligature of the
+        # stored text). The revision stamps of Pennsylvania, Alabama and Arizona
+        # are in no start form (test_manual_start_forms.py).
         ("E\ufb00ective Date: 12/01/2022 Date of Next Review", "2022-12-01"),
-        ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
-        ("[1] Revised 3-13-12", "2012-03-13"),
-        ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),
         # The stamp or the word "effective" beside the old rule (North Carolina).
         (
             "Section 227 Change #1-2026 February 1, 2026\nApplication filed prior to "
@@ -101,9 +103,6 @@ def test_the_three_pages_of_the_issue(text, start):
         ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
         # "Later than" is an end only with "no" or "not".
         ("The date is equal to or later than 7/1/88.", "1988-07-01"),
-        # Known limits: nothing denies the start, whatever the date is for.
-        ("Paid July 1, 2024.", "2024-07-01"),
-        ("The person entered on July 1, 2024.", "2024-07-01"),
     ],
 )
 def test_a_date_that_no_word_denies_counts_as_before(text, start):
@@ -142,9 +141,12 @@ def test_a_date_that_no_word_denies_counts_as_before(text, start):
 )
 def test_an_end_or_a_negated_beginning_denies_the_start(front):
     assert basis(f"{front} July 1, 2024") is None
-    # Stored text wraps, but a blank line ends the sentence.
+    # Stored text wraps, but a blank line ends the sentence. The day behind it is
+    # then in no start form (test_manual_start_forms.py).
     assert basis(f"{front}\nJuly 1, 2024".replace(" ", "\n", 1)) is None
-    assert basis(f"{front}\n\nJuly 1, 2024") == "printed"
+    apart = f"{front}\n\nJuly 1, 2024"
+    assert not sde._words_deny_start(apart, list(sde._printed_date_starts(apart, DAY)))
+    assert basis(apart) is None
     # A place in another form keeps the date. "After" and "starting" do not.
     assert basis(f"{front} July 1, 2024. Effective July 1, 2024") == "printed"
     assert basis(f"{front} July 1, 2024; on or after July 1, 2024") is None

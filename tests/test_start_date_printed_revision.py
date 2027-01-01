@@ -49,7 +49,9 @@ def starts(tmp_path, *rows, unit=UNIT):
 
 def test_a_kentucky_page_with_an_older_line_does_not_start_on_the_volume_date(tmp_path):
     ev, refused = starts(tmp_path, row(body=f"MS 2700 - R. 6/15/26\n{SILENT}"))
-    assert refused == {VOLUME: WITHOUT, OWN: None, FLOOR: SNAPSHOT_CHECK}
+    # The page's own revision stamp is in no start form: no `printed` start in a
+    # manual (test_manual_start_forms.py).
+    assert refused == {VOLUME: WITHOUT, OWN: WITHOUT, FLOOR: SNAPSHOT_CHECK}
     assert ev.metadata_dates == frozenset() and ev.preferred_metadata_start is None
 
 

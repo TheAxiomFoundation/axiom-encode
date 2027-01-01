@@ -1,0 +1,189 @@
+"""In a manual, policy or guidance unit a printed day is a start only in a start form.
+
+A bare stamp (the day of an issue, a revision, a memo or a page head) gives no
+`printed` basis (#2941). Statutes and regulations keep the reading without forms.
+The texts are short, on the pattern of the real pages.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date
+
+import pytest
+
+from axiom_encode.harness import start_date_evidence as sde
+from scripts.count_manual_printed_starts import report
+from tests.test_start_date_basis import (
+    MANUAL,
+    POLICY,
+    REGULATION,
+    STATUTE,
+    WITHOUT,
+    evidence,
+    found,
+    module,
+)
+
+GUIDANCE = "us/guidance/usda/fns/cola"
+
+
+def basis(text, start, path=MANUAL):
+    unit = evidence(unit_citation_paths=(path,))
+    return sde.start_basis(unit, date.fromisoformat(start), source_text=text)
+
+
+KNOWN_BAD = [
+    # Arkansas: the manual stamp behind a section heading.
+    ("4420 Household Goods SNAP Manual 07/01/02 The following items", "2002-07-01"),
+    # Delaware: the date of a register issue (denied on main already).
+    ("13 DE Reg. 1335 (04/01/10)", "2010-04-01"),
+    # Iowa, Maryland (a month), Montana and New York: revision stamps.
+    ("Title 7 Food Assistance\nRevised June 20, 2025\nPage 3", "2025-06-20"),
+    ("Income and deductions REVISED JANUARY 2025", "2025-01-01"),
+    ("Section 1301 Revised: 08/22/2022 Page 2", "2022-08-22"),
+    ("LDSS-4826 Rev. 3/2022 page 1 of 4", "2022-03-01"),
+    # Michigan: a bulletin number in the page head.
+    ("BEM 400 1 of 77 ASSETS BPB 2026-012 5-1-2026", "2026-05-01"),
+    # Missouri: memo lines.
+    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2020-05-15"),
+    ("IM-54 May 15, 2020 ; IM-111 October 22, 2004", "2004-10-22"),
+    # Pennsylvania: reissued or updated, replacing an older day.
+    ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
+    ("Reissued March 1, 2012, replacing March 13, 2007", "2007-03-13"),
+    ("Updated March 12, 2026, replacing July 3, 2014", "2026-03-12"),
+    ("Updated March 12, 2026, replacing July 3, 2014", "2014-07-03"),
+    # North Carolina MA-3235: the revision day; the start was January 1, 2019.
+    ("MA-3235 QUALIFIED MEDICARE BENEFICIARY REVISED 12/18/18", "2018-12-18"),
+    # Alaska: a letter head with only the day of issue.
+    ("Division of Public Assistance\nJanuary 5, 2024\n\nTo: All staff", "2024-01-05"),
+    # South Carolina: a change log that lists the days of other sections.
+    (
+        "Change log: Section 2.3 revised 03/01/2024; Section 4.1 updated 04/01/2024",
+        "2024-03-01",
+    ),
+    ("Section 2.3 03/01/2024\n\nSection 4.1 04/01/2024", "2024-03-01"),
+    # Other stamps: an issue date, a day with no word, a person's day.
+    ("Issue Date: 10/01/2025", "2025-10-01"),
+    ("Paid July 1, 2024.", "2024-07-01"),
+    ("The person entered on July 1, 2024.", "2024-07-01"),
+    ("[1] Revised 3-13-12", "2012-03-13"),
+    ("Prior Policy\n\nlast revised 04/06/2026", "2026-04-06"),
+]
+
+KNOWN_GOOD = [
+    # USDA fiscal 2027 COLA memo.
+    ("The adjustments are effective October 1, 2026.", "2026-10-01"),
+    # North Carolina FNS 360.
+    ("Maximum Monthly Income - Effective October 1, 2025", "2025-10-01"),
+    # Nebraska deduction tables: an "Effective Date" column.
+    (
+        "Standard Utility Allowance (SUA) Amount of Deduction Effective Date "
+        "$615 10/01/25 $637 10/01/2026\n\nLimited Utility Allowance",
+        "2026-10-01",
+    ),
+    (
+        "Household Size 1 2 3 Effective Date Amount of Deduction $147 $147 $155 "
+        "10/01/11\n\nAmount of Deduction $149 $149 $160 10/01/12",
+        "2012-10-01",
+    ),
+    # SSA POMS.
+    ("The amount is $500, beginning December 1, 1999.", "1999-12-01"),
+    (
+        "On 10/28/98, P.L. 105-306, the Noncitizen Benefit Clarification Act, "
+        "changed the SSI alien eligibility rules.",
+        "1998-10-28",
+    ),
+    ("Beginning January 1, 2011, we are making several changes.", "2011-01-01"),
+    # Other forms of the closed list.
+    ("Effective Date: 10/01/2026", "2026-10-01"),
+    ("eff. 10/01/2026", "2026-10-01"),
+    ("The rule takes effect on July 1, 2024.", "2024-07-01"),
+    ("Applications filed on or after July 1, 2024 use the new form.", "2024-07-01"),
+    ("The limits in force as of July 1, 2024 are these.", "2024-07-01"),
+    ("For months beginning after September 30, 2008, it is $10.", "2008-09-30"),
+    ("Prior to 7/1/2024, the effective date, count it.", "2024-07-01"),
+    ("The period of October 1, 2026 through September 30, 2027.", "2026-10-01"),
+    ("FY 2027 (October 1, 2026 - September 30, 2027)", "2026-10-01"),
+    ("October 1, 2026, the standard deduction is $209.", "2026-10-01"),
+    ("Coverage may not start prior to January 1, 2014.", "2014-01-01"),
+    # A stamp and a start form for the same day: the form counts.
+    ("Revised 10/01/2025\n\nThe limits are effective October 1, 2025.", "2025-10-01"),
+]
+
+
+@pytest.mark.parametrize(("text", "start"), KNOWN_BAD)
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
+def test_a_bare_stamp_is_no_printed_start(text, start, path):
+    assert basis(text, start, path) is None
+
+
+@pytest.mark.parametrize(("text", "start"), KNOWN_GOOD)
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
+def test_a_start_form_keeps_the_printed_start(text, start, path):
+    assert basis(text, start, path) == "printed"
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        ("LDSS-4826 Rev. 3/2022 page 1 of 4", "2022-03-01"),
+        ("MA-3235 QUALIFIED MEDICARE BENEFICIARY REVISED 12/18/18", "2018-12-18"),
+        ("Reissued March 1, 2012, replacing March 13, 2007", "2012-03-01"),
+        ("Paid July 1, 2024.", "2024-07-01"),
+        ("The adjustments are effective October 1, 2026.", "2026-10-01"),
+    ],
+)
+@pytest.mark.parametrize("path", [STATUTE, REGULATION])
+def test_statutes_and_regulations_keep_the_rule_of_main(text, start, path):
+    assert basis(text, start, path) == "printed"
+
+
+def test_other_bases_still_hold_without_a_printed_start():
+    start = date(2018, 12, 18)
+    text = "MA-3235 QUALIFIED MEDICARE BENEFICIARY REVISED 12/18/18"
+    stated = sde.MetadataStartDates((("effective_date", start),))
+    unit = evidence(stated_metadata=stated)
+    assert sde.start_basis(unit, start, source_text=text) == "metadata"
+
+
+def test_the_message_names_the_start_forms():
+    text = "MA-3235 QUALIFIED MEDICARE BENEFICIARY REVISED 12/18/18 Income rules."
+    assert found(module("2018-12-18"), evidence(), text=text) == [
+        (WITHOUT, "2018-12-18")
+    ]
+    issues = sde.start_basis_issues(
+        module("2018-12-18"), text, corpus_citation_path=MANUAL, evidence=evidence()
+    )
+    [issue] = map(str, issues)
+    assert "in no start form" in issue
+    assert "A day of an issue, a revision, an update" in issue
+
+
+def test_the_count_reads_only_the_release_files(tmp_path):
+    rows = [
+        {"citation_path": MANUAL, "body": "Revised 12/18/18\n\nEffective 1/1/2019."},
+        {"citation_path": MANUAL, "body": "Revised 12/18/18\n\nEffective 1/1/2019."},
+        {"citation_path": POLICY, "body": "The limits are effective July 1, 2024."},
+    ]
+    relative = "data/corpus/provisions/us-zz/manual/rows.jsonl"
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    other = "data/corpus/provisions/us-zz/statute/rows.jsonl"
+    content = {"artifacts": [{"path": relative, "sha256": sha}, {"path": other}]}
+    name, digest = "us-test", "0" * 64
+    release = tmp_path / "releases" / name / f"{digest}.json"
+    release.parent.mkdir(parents=True)
+    release.write_text(json.dumps({"content_sha256": digest, "content": content}))
+    result = report(tmp_path, name, digest, examples=2, workers=1)
+    assert result["files"] == 1 and result["file_problems"] == []
+    assert result["distinct_rows_with_text"] == 2
+    assert result["printed_starts_main"] == 3
+    assert result["printed_starts_with_forms"] == 2
+    [group] = result["removed_places_by_front"]
+    assert group["front"] == "revised" and group["places"] == 1
+    path.write_text("changed\n", "utf-8")
+    assert report(tmp_path, name, digest, examples=2, workers=1)["file_problems"]

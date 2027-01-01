@@ -342,7 +342,9 @@ def test_the_date_of_a_cited_register_issue_is_no_printed_start(text, start):
     ],
 )
 def test_another_print_of_the_date_is_still_a_start(text, start):
-    assert _basis(date.fromisoformat(start), evidence(), _ISSUED + text) == "printed"
+    # Read on a regulation: a manual needs a start form (test_manual_start_forms.py).
+    unit = evidence(unit_citation_paths=(REGULATION,))
+    assert _basis(date.fromisoformat(start), unit, _ISSUED + text) == "printed"
 
 
 def test_the_issue_names_the_citation_only_when_nothing_else_prints_the_date():
@@ -800,6 +802,26 @@ _DENIED = {
     "Effective through October 1, 2024",
     "Effective 7/1/2024 to 10/1/2024",
 }
+# The lines in no start form: no `printed` start in a manual, policy or guidance unit
+# (test_manual_start_forms.py).
+_NO_START_FORM = {
+    "COMBINED MANUAL ISSUE DATE 10/2024 The household receives it.",
+    "COMBINED MANUAL\n\nISSUE DATE 10/2024",
+    "Revision Date: October 1, 2024",
+    "Last revised 10/1/2024",
+    "Rev. 5, Issue Date 10/2024",
+    "Use Form 9 (Rev. 10/2024).",
+    "This is no longer effective October 1, 2024.",
+    "This is not (yet) effective October 1, 2024.",
+    "Prior Effective Date: 10/1/2024",
+    "[Repealed] Effective October 1, 2024",
+    "Effective 7/1/2024 to 10/1/2024",
+    "Supersedes: Effective Date: 10/1/2024",
+    "Supersedes Chapter 7 of the SNAP Manual, Effective 10/1/2024",
+    "Superseded by Chapter 8 of the Manual (effective 10/1/2024)",
+    "Supersedes Transmittal 23-1, effective 10/1/2024",
+    "Prior version (effective 10/1/2024, superseded 1/1/2025)",
+}
 _OTHER_LABELS = (
     "date dates effective eff eff. issue issued revised revision rev rev. version"
     " versions updated not never longer"
@@ -829,7 +851,8 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
         # The words of three lines deny a start, which counts in a manual (#2941). The
         # last day of something is no start in any class.
         denied = text in _DENIED and (MANUAL in paths or " through " in text)
-        assert basis == (None if denied else "printed")
+        formless = text in _NO_START_FORM and REGULATION not in paths
+        assert basis == (None if denied or formless else "printed")
         kind = sde.start_kind(ev, date(2024, 10, 1), "printed", source_text=text)
         assert kind == expected
 
@@ -844,29 +867,35 @@ def test_the_label_in_front_of_a_printed_date_gives_its_kind(line):
 )
 def test_a_word_in_front_takes_the_label_from_the_date(front):
     text = f"{front}effective October 1, 2024"
-    # Also as the first word of the unit text or of a proof text (#2782).
+    # Also as the first word of the unit text or of a proof text (#2782). Read on a
+    # regulation: in a manual a negation takes the start form too.
+    unit = evidence(unit_citation_paths=(REGULATION,))
     for body in (text, f"The rule: {text}", text[0].upper() + text[1:]):
-        assert _kind("2024-10-01", evidence(), body) == ("printed", "unclear")
+        assert _kind("2024-10-01", unit, body) == ("printed", "unclear")
         assert _kind("2024-10-01", evidence(), excerpt=body) == ("printed", "unclear")
 
 
 def test_the_window_in_front_of_the_date_can_cut_the_word():
-    # The label is seen in the last 64 characters: every place of the cut.
-    policy = evidence(unit_citation_paths=(POLICY,))
+    # The label is seen in the last 64 characters: every place of the cut. Read on
+    # a regulation: a policy needs a start form (test_manual_start_forms.py).
+    unit = evidence(unit_citation_paths=(REGULATION,))
     for front in ("This is no longer effective", "Repealed, effective"):
         for gap in range(70):
             text = f"{front}{' ' * gap} 10/1/2024"
-            assert _kind("2024-10-01", policy, text) == ("printed", "unclear")
+            assert _kind("2024-10-01", unit, text) == ("printed", "unclear")
 
 
 def test_a_joined_word_or_a_long_gap_gives_no_kind():
     long_gap = "Effective:" + " " * 99_999 + "10/1/2024"
+    # Read on a regulation: in a manual none of them is a start form.
+    unit = evidence(unit_citation_paths=(REGULATION,))
     for text in (
         "in\u00adeffective 10/1/2024",
         "non\u2013effective 10/1/2024",
         long_gap,
     ):
-        assert _kind("2024-10-01", evidence(), text) == ("printed", "unclear")
+        assert _kind("2024-10-01", unit, text) == ("printed", "unclear")
+        assert _basis(date(2024, 10, 1), evidence(), text) is None
 
 
 @pytest.mark.parametrize(
@@ -897,7 +926,9 @@ def test_the_metadata_field_gives_the_kind(field, kind):
         instrument = path in (POLICY, guidance)
         expected = "unclear" if kind == "effective" and not instrument else kind
         assert _kind("2024-10-01", ev) == ("metadata", expected)
-        assert _kind("2024-10-01", ev, UNLABELLED) == ("printed", expected)
+        # A bare day is no start form in a manual, policy or guidance unit.
+        printed = "printed" if path in (REGULATION, STATUTE, None) else "metadata"
+        assert _kind("2024-10-01", ev, UNLABELLED) == (printed, expected)
 
 
 def test_a_rulemaking_row_is_an_instrument_and_a_mixed_unit_is_not():
@@ -972,7 +1003,10 @@ def test_a_label_in_the_text_decides_beside_a_version_field():
 def test_the_other_bases_have_one_kind():
     headed = evidence(publisher_heading="Effective: October 1, 2024")
     assert _kind("2024-10-01", headed) == ("heading", "effective")
-    assert _kind("2024-10-01", headed, UNLABELLED) == ("printed", "effective")
+    # A bare day is no start form in a manual; a regulation prints it.
+    assert _kind("2024-10-01", headed, UNLABELLED) == ("heading", "effective")
+    ruled = dataclasses.replace(headed, unit_citation_paths=(REGULATION,))
+    assert _kind("2024-10-01", ruled, UNLABELLED) == ("printed", "effective")
     assert _kind("2026-07-01", revision_evidence()) == ("revision", "version")
     assert _kind("2026-08-01", evidence()) == ("snapshot", "snapshot")
 
@@ -3472,7 +3506,9 @@ def test_a_day_first_date_with_of_needs_a_four_digit_year(text, value):
 def test_a_day_first_date_prints_its_day(text, value):
     assert sde.text_prints_date(text, value)
     assert sde.excerpt_prints_date(text, value)
-    assert found(module(value.isoformat()), evidence(), text=text) == []
+    # Read on a regulation: in a manual none of them is a start form.
+    ruled = evidence(unit_citation_paths=(REGULATION,))
+    assert found(module(value.isoformat()), ruled, citation=REGULATION, text=text) == []
 
 
 @pytest.mark.parametrize(
@@ -3714,7 +3750,9 @@ def test_every_month_level_word_has_its_cases():
 def test_a_month_level_word_prints_only_where_it_opens_its_clause(word):
     good, bad = _MONTH_LEVEL_CASES[word]
     assert sde.text_prints_date(good, date(2026, 3, 1))
-    assert found(module("2026-03-01"), evidence(), text=good) == []
+    # Read on a regulation: in a manual a revision or issue stamp is no start form.
+    ruled = evidence(unit_citation_paths=(REGULATION,))
+    assert found(module("2026-03-01"), ruled, citation=REGULATION, text=good) == []
     assert not sde.text_prints_date(bad, date(2026, 3, 1))
     assert found(module("2026-03-01"), evidence(), text=bad) == [
         (WITHOUT, "2026-03-01")
@@ -3826,7 +3864,12 @@ def test_a_month_after_an_explicit_date_label_prints_the_first(label, month):
     assert sde.text_prints_date(text, date(2026, 3, 1))
     assert not sde.text_prints_date(text, date(2026, 3, 2))
     assert not sde.text_prints_date(text, date(2026, 2, 1))
-    assert found(module("2026-03-01"), evidence(), text=text) == []
+    ruled = evidence(unit_citation_paths=(REGULATION,))
+    assert found(module("2026-03-01"), ruled, citation=REGULATION, text=text) == []
+    # In a manual only the effective-date label is a start form; an issue or a
+    # revision date is a stamp (test_manual_start_forms.py).
+    stamp = [] if "effective" in label.lower() else [(WITHOUT, "2026-03-01")]
+    assert found(module("2026-03-01"), evidence(), text=text) == stamp
 
 
 def test_a_month_after_a_date_label_is_read_in_any_case():
@@ -3918,11 +3961,12 @@ def _versions_module(*starts: str) -> dict:
             ("2025-01-01", "2026-01-01"),
             "2026-01-01",
         ),
+        # In a manual the revision stamp is no start either (test_manual_start_forms.py).
         (
             "Revised January 1, 2025\n\nThrough December 31, 2025, workers may use "
             "the old form.",
             ("2025-01-01", "2026-01-01"),
-            "2026-01-01",
+            ("2025-01-01", "2026-01-01"),
         ),
         # "until January 1, 2026" ends the day before it: one day late.
         (
@@ -3951,8 +3995,9 @@ def _versions_module(*starts: str) -> dict:
     ],
 )
 def test_the_day_after_a_printed_period_has_no_basis(text, starts, derived):
+    derived = (derived,) if isinstance(derived, str) else derived
     assert found(_versions_module(*starts), evidence(), text=text) == [
-        (WITHOUT, derived)
+        (WITHOUT, day) for day in derived
     ]
 
 

@@ -652,7 +652,8 @@ distinct `effective_from` (including the `from` alias and rule-level implicit
 versions), in this order (`start_basis`):
 
 - `printed`: the unit text prints the date (`text_prints_date`; in a manual, not
-  where the words around it deny a start, see the limits below; nowhere only as the
+  where the words around it deny a start, see the limits below; in a manual, policy
+  or guidance unit only in a start form, see the limits below; nowhere only as the
   last day of something, see the limits below, or as the
   date of a register issue that the text cites, `13 DE Reg. 1335 (04/01/10)`,
   or `62 FR 61344, November 17, 1997`, see `_REGISTER_CITATION_DATE`; so a rule
@@ -1280,6 +1281,38 @@ Known limits of the rule:
   right start is refused where the page prints it only as the border between two
   rules, or only as the end of the old one. It then needs another basis. Every other
   document class is read without this rule.
+- In a manual, policy or guidance unit (`PRINTED_START_FORM_CLASSES`, from the
+  document class of a unit citation path) a printed day is a `printed` start only
+  where one place that prints it stands in a start form and is no last day
+  (`_in_start_form`, #2941). The list is closed; on folded text:
+  1. a start word in front of the day in the same clause: `effective`, `eff.`,
+     `operative`, `takes effect`, `in effect`, `in force`, `beginning`, `starting`,
+     `commencing`, `as of`, `on and after`, `on or after`, `on or later than`
+     (`_START_PHRASE`), with no negation or older rule in front of the word in the
+     clause (`not`, `no longer`, `prior`, `previous`, `supersedes`, `replacing`,
+     `repealed`); also "not ... before" the day and "beginning after" it;
+  2. `effective date` behind the day (`_EFFECTIVE_DATE_BEHIND`);
+  3. an `Effective (Date)` label in front of the day, also the head of a table
+     column whose cell holds the day (the Nebraska deduction tables: no sentence and
+     no other date head between the head and the cell);
+  4. the day opens a period that the text states ("October 1, 2026 through
+     September 30, 2027", "FY 2027 (October 1, 2026 - September 30, 2027)");
+  5. a sentence of a rule opens with the day, also behind "On", "Beginning",
+     "Starting", "As of" or "Effective", with a comma and a word behind the day ("On
+     10/28/98, P.L. 105-306 changed the rules", "Beginning January 1, 2011, we").
+  A stamp label directly in front of the day makes no form: `Revised`, `Rev.`,
+  `Updated`, `Reissued`, `Issued`, `Issue Date`, `Revision Date`, `last revised`.
+  Any other place (a bare day of a memo, a manual letter, a page head or foot, a
+  title line, a register citation, a day with no word) gives no `printed` basis;
+  the start then needs another basis, as before. The Pennsylvania handbook line
+  "Updated (or Reissued) March 12, 2026, replacing July 3, 2014" is no printed start
+  either; a reader decides such a line elsewhere (decision of 2026-12-30). Statutes,
+  regulations and rulemaking keep the reading without forms, and the `revision`,
+  `heading`, `metadata`, `page_line`, `unchanged_since` and `snapshot` bases do not
+  change. A start-date proof text from outside the unit is read as before.
+  Limits: a start word far in front of the day in the same clause counts ("effective
+  for households on July 1, 2024"), and a sentence that opens with the day of an
+  event ("On 5/16/80, the alien entered") counts unless the words deny it.
 - In every document class a date is no printed start when each place that prints it
   makes it the last day of something (`_prints_last_days_only`): "through September
   30, 2009", or an end verb with the last day of a month ("shall expire not later than

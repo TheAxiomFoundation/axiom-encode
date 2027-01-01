@@ -71,8 +71,13 @@ def test_a_manual_number_is_no_date(text):
 def test_a_manual_number_supports_no_start():
     text = "WAG 06-20-00 gives the steps."
     unit = evidence(manual_prefixes=PREFIXES)
-    assert sde.start_basis(evidence(), MEMO_DAY, source_text=text) == "printed"
+    # Without the prefix the number is a day. In the text of a manual it stands in
+    # no start form (test_manual_start_forms.py), so it is read on a regulation.
+    ruled = {"unit_citation_paths": ("us/regulation/7/273/9/d",)}
+    assert sde.start_basis(evidence(**ruled), MEMO_DAY, source_text=text) == "printed"
     assert sde.start_basis(unit, MEMO_DAY, source_text=text) is None
+    ruled_unit = evidence(manual_prefixes=PREFIXES, **ruled)
+    assert sde.start_basis(ruled_unit, MEMO_DAY, source_text=text) is None
     proof = {"source_text": "The rule applies.", "proof_texts": [text]}
     assert sde.start_basis(evidence(), MEMO_DAY, **proof) == "printed"
     assert sde.start_basis(unit, MEMO_DAY, **proof) is None
