@@ -189,6 +189,7 @@ from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
 )
+from axiom_encode.program_assemble import is_assembled, needs_the_other_composer
 from axiom_encode.program_year_join import (
     check_composed_program,
     composed_program_roots,
@@ -41944,6 +41945,11 @@ class ValidatorPipeline:
         composed_file = output_directory / "composed-program.yaml"
         checkout_root = _rulespec_checkout_root_for_active_path(self.policy_repo_path)
         program_spec = program_specs[0]
+        owner = program_spec.relative_to(checkout_root).as_posix()
+        if is_assembled(checkout_root, owner):
+            self._note_engine_did_not_judge("composer-of-assembled-programs-missing")
+            message = needs_the_other_composer(owner)
+            return subprocess.CompletedProcess([], 1, "", message), None
         try:
             joined = stage_joined_checkout(
                 checkout_root,
