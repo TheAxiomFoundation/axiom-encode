@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import unicodedata
 from datetime import date
 
 import pytest
@@ -96,9 +95,8 @@ REGRESSION_GUARDS = [
 KNOWN_GOOD = [
     # USDA fiscal 2027 COLA memo.
     ("The adjustments are effective October 1, 2026.", "2026-10-01"),
-    # North Carolina FNS 360, also with the ligatures of the stored text.
+    # North Carolina FNS 360.
     ("Maximum Monthly Income - Effective October 1, 2025", "2025-10-01"),
-    ("Maximum Monthly Income - E\ufb00ective October 1, 2025", "2025-10-01"),
     ("Income Limits - Eﬀective October 1, 2025 (ﬁscal year)", "2025-10-01"),
     # Fiscal 2027 COLA pages: a title in capitals that states the period.
     (
@@ -221,23 +219,37 @@ def test_statutes_and_regulations_keep_the_rule_of_main(text, start, path):
     assert basis(text, start, path) == "printed"
 
 
+# Folded text that main refuses: the forms never give it a start, in any class.
+# The ligature of North Carolina FNS 360 stays refused as on main; reading it
+# needs its own PR, marked as a loosening.
+AS_ON_MAIN = [
+    ("Maximum Monthly Income - E\ufb00ective October 1, 2025", "2025-10-01"),
+    ("IM-54 E\ufb00ective October 1, 2025", "2025-10-01"),
+    (
+        "Limits Effective \uff11\uff10/\uff10\uff11/\uff12\uff10\uff12\uff15",
+        "2025-10-01",
+    ),
+]
+
+
+@pytest.mark.parametrize(("text", "start"), AS_ON_MAIN)
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE, STATUTE, REGULATION])
+def test_a_folded_text_gets_the_result_of_main(text, start, path):
+    day = date.fromisoformat(start)
+    reader = {"prefixes": (), "manual": path == MANUAL}
+    assert not sde._prints_start(text, day, **reader)
+    assert basis(text, start, path) is None
+
+
 @pytest.mark.parametrize(
-    "text",
-    [
-        "Maximum Monthly Income - E\ufb00ective October 1, 2025",
-        "IM-54 E\ufb00ective October 1, 2025",
-    ],
+    ("text", "start"), KNOWN_BAD + REGRESSION_GUARDS + KNOWN_GOOD + AS_ON_MAIN
 )
-@pytest.mark.parametrize("path", [STATUTE, REGULATION])
-def test_statutes_and_regulations_read_a_ligature_as_on_main(text, path):
-    # Only a manual, policy or guidance unit folds the text: elsewhere the stored
-    # ligature is no "effective", and the line stays a bare title line.
-    assert basis(text, "2025-10-01", path) is None
-    day = date(2025, 10, 1)
-    assert not sde._prints_start(text, day, prefixes=(), manual=False)
-    assert sde._prints_start(
-        unicodedata.normalize("NFKC", text), day, prefixes=(), manual=False
-    )
+@pytest.mark.parametrize("path", [MANUAL, POLICY, GUIDANCE])
+def test_the_forms_never_give_a_start_that_main_refuses(text, start, path):
+    day = date.fromisoformat(start)
+    reader = {"prefixes": (), "manual": path == MANUAL}
+    if sde._prints_start(text, day, forms=True, **reader):
+        assert sde._prints_start(text, day, **reader)
 
 
 def test_other_bases_still_hold_without_a_printed_start():

@@ -5162,14 +5162,11 @@ def _prints_start(
     corpus field says what the day is, and the text only has to print it. With
     ``forms`` (a manual, policy or guidance unit, :func:`needs_printed_start_form`)
     one place must also stand in a start form and be no last day
-    (:func:`_in_start_form`).
+    (:func:`_in_start_form`). The forms only narrow: the places and every other
+    test read the stored text as on main, so no day is printed here that main
+    refuses. The form test folds its window with NFKC only to refuse more.
     """
 
-    if forms:
-        # Folded for the words of a form and of the title line: "E\ufb00ective" is
-        # "Effective" (the stored text of North Carolina). Other classes read the
-        # text as stored.
-        text = unicodedata.normalize("NFKC", text)
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
     places = list(_printed_date_starts(text, value))
     return (

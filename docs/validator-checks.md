@@ -1299,9 +1299,10 @@ Known limits of the rule:
      an abbreviation ends no clause (a single letter, a word in capitals, a month:
      "i.e.", "Oct."), and days joined by `and`, `or` or `again on` share the start
      word in front of the first ("beginning Oct. 1, 2025 and again on Oct. 1,
-     2026"). Also "not ... before" the day and "beginning after" it. In these
-     classes only, the text is folded with NFKC first ("E\ufb00ective" is
-     "Effective"); other classes read the stored text as on main;
+     2026"). Also "not ... before" the day and "beginning after" it. The
+     form test folds its window with NFKC, but only to refuse more: the places and
+     every other test read the stored text as on main, so the forms never give a
+     start that main refuses (a stored ligature "E\ufb00ective" stays refused);
   2. `effective date` behind the day (`_EFFECTIVE_DATE_BEHIND`);
   3. an `Effective (Date)` label in front of the day, also the head of a table
      column whose cell holds the day (the Nebraska deduction tables, "Amount
