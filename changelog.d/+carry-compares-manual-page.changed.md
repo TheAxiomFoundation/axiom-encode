@@ -1,0 +1,1 @@
+When a signed RuleSpec file rests on one block of a manual page, the attestation carry compares the whole page: the file carries to a new corpus release only if the other blocks have the same headings and words, in the same order, in both releases.
