@@ -21,7 +21,8 @@ from axiom_encode.program_check.change import CheckError, changes
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
 from tests.program_check_repo import YEARS, YEARS_SCRIPT, RulesRepo
 from tests.program_stand_in import stand_in, without_the_tools  # noqa: F401
-from tests.test_program_assemble import _slot_map, _tree
+from tests.test_program_assemble import PAGE, STATE, _module, _rule, _slot_map, _tree
+from tests.test_program_assemble import _write as _write_page
 from tests.test_program_assemble_check import (
     PROGRAM_FILE,
     _commit_generated,
@@ -84,6 +85,7 @@ class Repo(RulesRepo):
             shutil.copytree(self.root, root, ignore=shutil.ignore_patterns(".git"))
             slots = Path(folder, "slots.yaml")
             slots.write_text(request)
+            (root / PROGRAM_FILE).parent.mkdir(parents=True, exist_ok=True)
             return _commit_generated(root, slots).decode()
 
     @property
@@ -205,6 +207,41 @@ def test_the_script_reads_facts_and_pages_from_main(repo) -> None:
         "committed bytes differ" in why or "fact" in why
         for why in repo.refused(repo.built)
     )
+
+
+def test_a_page_that_sets_a_rule_comes_into_the_program(repo) -> None:
+    """Main gets a page of the pool that sets a rule of the program, and the file that
+    leaves this rule to the page."""
+    manual = STATE.replace("/", ":", 1)
+    place, law = f"{manual}/allowance#state_allowance", f"{manual}/law"
+    page = f"{manual}/sets"
+    gives = {"type": "delegates", "target": place}
+    sets = {
+        "type": "sets",
+        "target": place,
+        "value": f"{page}#amount",
+        "basis": {"delegation": f"{law}#gives"},
+    }
+    amount = _rule("amount", "Household", "Money", "rent_paid + 1", unit="USD")
+    for file, name, said, imports, *rules in (
+        ("law", "gives", gives, []),
+        ("sets", "sets", sets, [law], amount),
+    ):
+        record = {"name": name, "kind": "source_relation", "source_relation": said}
+        payload = _module(PAGE, [record, *rules], imports=imports)
+        _write_page(repo.root, f"{STATE}/{file}.yaml", payload)
+    _sign(repo.root)
+    repo.write({PINS: _pinned()})
+    repo.commit("two more pages")
+    reason = f"{page} sets it and the program doesn't load that page"
+    assert reason in repo.refused(repo.built)[0]
+    repo.again()
+    request = repo.request.replace("roots:\n", f"roots:\n- {page}\n")
+    assert repo.refused({WAITS: request}) == []
+    repo.land()
+    written = repo.write_again(request)
+    assert "policies/agency/manual/sets" in written
+    assert repo.refused({WAITS: None, STANDS: request, PROGRAM_FILE: written}) == []
 
 
 def test_a_program_may_be_written_again_for_the_same_request(repo) -> None:
