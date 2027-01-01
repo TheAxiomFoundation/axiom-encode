@@ -1,0 +1,1 @@
+`encode --required-import-rulespec-path` now checks every draft, not only in a run with `--apply`. A draft that does not import a symbol of each listed module fails: the message names the module, the draft counts as failed in the summary, the outcome and the exit code, and the next try gets the message as feedback.
