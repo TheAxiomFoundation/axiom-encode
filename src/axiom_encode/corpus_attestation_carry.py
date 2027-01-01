@@ -72,8 +72,9 @@ release objects' signatures, and from them:
    one: when the file it reads left B, every row the reading takes from that
    file must be proven against one successor file, the reading must be the same
    at the same relative place, and the lineage rows of the two files must be
-   twins. Every row of the reading counts as a reference there, also one beside
-   a text that is cut out of a row above it. A cited text composed of several
+   twins. Every row of a reading counts as a reference, also one beside a text
+   that is cut out of a row above it, and also when the text stays or is that of
+   an import candidate or an amendment document. A cited text composed of several
    rows may move, unlike the unit's own. One file takes the place of one: cited
    texts of one file that went to two, or of two files that went to one, refuse.
    Amendment documents, import candidates and probe paths get no such proof of
