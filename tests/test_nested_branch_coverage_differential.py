@@ -1234,6 +1234,8 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
         "required_principal_output": None,
         "schedule": None,
         "publisher_spans": None,
+        "clause_part": None,
+        "clause_rules": [],
         "rules_without_stray_numbers": [],
         "module_rules": [],
         "rules_without_stray_readers": [],
