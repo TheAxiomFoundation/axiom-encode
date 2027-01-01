@@ -1351,7 +1351,7 @@ def _successor_above(
     """Rule 5 for a file that left B and holds only titles above the references.
 
     A title is a row with a heading and no text of its own, and here it is no reference
-    and below none. No reading takes a row from this file, so ``_cited_successor`` never
+    and below none. No text of a reference takes a row from it, so ``_cited_successor`` never
     sees it. Each of its rows near a reference is proven against its counterpart as
     ``_successor_pair`` proves the attested unit's row. Returns the pair, the reason for
     a refusal, or None when the file is not of this kind: then
