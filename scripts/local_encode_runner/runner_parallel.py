@@ -1643,7 +1643,7 @@ class ParallelRunner(R.Runner):
             return None, None
         if outcome == R.INFRA:
             self.consecutive_infra += 1
-            if result["infra_kind"] == R.REQUIRED_IMPORT_REFUSED:
+            if result["infra_kind"] == "required_import":
                 return (f"the encoder refused a required import of {citation}: {result['outcome_detail']} "
                         f"(correct the worklist)"), None
             if result["infra_kind"] == "auth":

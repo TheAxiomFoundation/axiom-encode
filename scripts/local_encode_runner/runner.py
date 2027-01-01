@@ -780,7 +780,6 @@ MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
 # The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
 # example a module that contains the unit's source, or that does not fit the context budget).
 REQUIRED_IMPORT_REFUSAL_RX = re.compile(r"^(?:\w+: )?(.*\brequired import\b.*)$", re.M)
-REQUIRED_IMPORT_REFUSED = "required_import"  # `infra_kind` of such an attempt; the run aborts
 
 
 def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
@@ -1851,7 +1850,7 @@ class Runner:
         refusal = required_import_refusal(console_text, exit_code) if plan["required_imports"] else None
         if refusal and db_row is None and not interrupted and not timed_out:
             # Before the other infrastructure patterns: a module path such as 401.yaml is no login error.
-            verdict.update(outcome=INFRA, infra_kind=REQUIRED_IMPORT_REFUSED, outcome_detail=refusal)
+            verdict.update(outcome=INFRA, infra_kind="required_import", outcome_detail=refusal)
         evidence = self.copy_evidence(attempt_dir, verdict, tail)
         candidate = Path(verdict["candidate_file"]) if verdict["candidate_file"] else None
         tests = Path(verdict["tests_file"]) if verdict["tests_file"] else None
@@ -2493,7 +2492,7 @@ class Runner:
                                       f"{result['outcome_detail']}")
                 if outcome in (INFRA, RATE_LIMITED):
                     consecutive_infra += 1
-                    if result["infra_kind"] == REQUIRED_IMPORT_REFUSED:
+                    if result["infra_kind"] == "required_import":
                         return self.abort(f"the encoder refused a required import of {citation}: "
                                           f"{result['outcome_detail']} (correct the worklist)")
                     if result["infra_kind"] == "auth":
