@@ -1144,6 +1144,7 @@ def _complete_source_obligations(module, complete_source_module, outline):
         branch.setdefault("required_principal_output", None)
         branch.setdefault("schedule", None)
         branch.setdefault("publisher_spans", None)
+        branch.setdefault("clause_part", None)
         # The worker answers in JSON, which has no sets.
         for names in (
             "rules_without_stray_numbers",
