@@ -28,7 +28,9 @@ PAGES = {
 CFR, USC = "us/regulation/7/273", "us/statute/7/2015/o"
 BARRED, STUDENT, EXEMPT = f"{CFR}/2/j/2/vii", f"{CFR}/5/a", f"{CFR}/5/b"
 LIMITS, STANDARDS = (f"us/guidance/usda/fns/snap-fy2027-cola/page-{n}" for n in (2, 3))
-MONTHS, FREED, WORK, DUTIES = f"{USC}/2", f"{USC}/3", f"{CFR}/7/b/1", f"{CFR}/7/a/1"
+MONTHS, FREED, DUTIES = f"{USC}/2", f"{USC}/3", f"{CFR}/7/a/1"
+# This row has an edition in its address. The one without it has the same words.
+WORK = f"{CFR}/7/b/1--edition-2026-04"
 ALLOTMENT, SAVINGS, INCOME, NET = (
     f"{CFR}/{end}" for end in ("10/e/2/ii", "8/b", "9/a", "10/e/1")
 )
@@ -456,7 +458,9 @@ def test_each_entry_belongs_to_one_text():
         cite = row["citation_path"]
         text = PAGES[cite]["text"]
         assert row in rr.lookup(cite, text)
-        assert row not in rr.lookup(f"{cite}/1", text)
+        plain, edition, _ = cite.partition("--edition-")
+        same_law = plain if edition else f"{cite}--edition-2026-04"
+        assert row not in (*rr.lookup(f"{cite}/1", text), *rr.lookup(same_law, text))
         for other in [text[:-1], *(PAGES[c]["text"] for c in PAGES if c != cite)]:
             assert row not in rr.lookup(cite, other)
 
@@ -531,13 +535,13 @@ def test_an_entry_needs_the_file_to_show_it(monkeypatch, place):
 )
 def test_an_import_of_a_whole_file_keeps_the_demand(monkeypatch, place):
     made = made_for(place)
-    made.imports.append("us:regulations/7-cfr/273/7/b/1")
+    made.imports.append(module(WORK))
     found, notes = asked(monkeypatch, made, [entry(place)])
     assert notes == [] and OWN[place] <= found.keys()
 
 
 def test_used_months_have_to_be_counted(monkeypatch):
-    """A file that asks for work alone, and never for the months, keeps the demand."""
+    """A rule that reads work alone and ignores the month count leaves the demand open."""
     place = "months without enough work"
     row = entry(place)
     found, _notes = asked(monkeypatch, used_months(place, row, counted=False), [row])
@@ -545,9 +549,10 @@ def test_used_months_have_to_be_counted(monkeypatch):
 
 
 def test_whether_used_months_keep_a_person_out_is_for_the_reviewer(monkeypatch):
-    """The check lets a file pass whose result never reads the rule on used months.
+    """The entry settles the demand on used months, and no other one.
 
-    So the entry says it under "not examined", and its last question asks for it.
+    What the result does with that rule stands under "not examined" and in the last
+    question.
     """
     place = "months without enough work"
     row = entry(place)

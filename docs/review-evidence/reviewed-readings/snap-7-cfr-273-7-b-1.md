@@ -2,7 +2,9 @@
 
 Written for the SNAP files of January 2027 by Claude of Axiom US benefits and Claude Opus 5.6, AI agents. An outside reader, GPT-6.3 Astra, an AI agent too, compared each entry with the law texts. The record of its job names the model `gpt-6.3-astra`; its own answers say “gpt-6”, and the last one adds “exact model ID unavailable”. The questions for the reviewer of a module stand in the list (`reviewed_readings.jsonl`). Offsets count characters from zero in the stripped text of the row and exclude the end.
 
-## `us/regulation/7/273/7/b/1`
+## `us/regulation/7/273/7/b/1--edition-2026-04`
+
+The text is 7 CFR 273.7(b)(1). `--edition-…` is a part of the row's address, not of the citation. The entries count for the row with this address alone.
 
 SHA-256 of the text: `f1f56ccfe9a2b8fcef0744440ee08d3d23d8c200981d43d2fcc72995c3da91fe`
 
@@ -76,7 +78,7 @@ Reading: `names_a_class`.
 |---|---|
 | goes from full time to exactly half time | no: not “less than half-time” |
 | goes below half time, no other exemption | yes |
-| goes below half time and cares for a child of 4 | no: another exemption applies, (iv) |
+| goes below half time and is a parent or other household member responsible for the care of a dependent child of 4 | no: another exemption applies, (iv) |
 | is off for the summer and intends to register for the next normal term | no |
 
 **Not examined.**
