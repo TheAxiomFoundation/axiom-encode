@@ -8,8 +8,9 @@ settled by names, since the engine reads a file and all its imports with one lis
 In no file behind the import stands the fact's name, or a name that this file or a file
 that isn't behind the import gives: the name of a rule, the target of a record and the
 `member_relation` of a derived relation. The imported file itself has the rule that the
-import names, and no record names the rule that hands it on. An imported yes or no stays
-beside such an amount only if its names are settled in the same way.
+import names, and no record names a rule of the file under test. An imported yes or no
+stays beside such an amount only if its names are settled in the same way and no record in
+its file names one of that file's rules.
 """
 
 from __future__ import annotations
@@ -209,8 +210,10 @@ class _Program:
             queue += [(other, path) for other in self.files[path].imports]
         return found
 
-    def words(self, rule: str, target: str, digest: str) -> frozenset[str] | None:
-        """Every word behind the import that a rule hands on, if that's settled."""
+    def words(
+        self, target: str, digest: str, *, yes_or_no: bool = False
+    ) -> frozenset[str] | None:
+        """Every word behind an import, if its names are settled."""
 
         behind = self.paths([target])
         imported = self.files[behind[0]]
@@ -220,7 +223,8 @@ class _Program:
         if (
             imported.digest == digest
             and _name(target) in imported.gives.rules
-            and not any(rule in names.others for names in given)
+            and not (yes_or_no and imported.gives.others & imported.gives.rules)
+            and not any(self._here.rules & names.others for names in given)
             and not any(words & (names.rules | names.others) for names in given)
         ):
             return words
@@ -287,22 +291,16 @@ def _stated(
     settled = {
         name: words
         for name, (target, digest) in handing.items()
-        if (words := program.words(name, target, digest)) is not None
+        if (words := program.words(target, digest)) is not None
     }
-    judgments = [
-        (str(rule["name"]), key)
+    judgments = {
+        (target, name, digest)
         for rule in rules
         if rule.get("dtype") == "Judgment"
-        for key in set().union(*_rule_external_imports(rule).values())
-    ]
-    open_names = {
-        key
-        for name, key in judgments
-        if program.words(name, target=key[0], digest=key[2]) is None
+        for target, name, digest in set().union(*_rule_external_imports(rule).values())
+        if program.words(target, digest, yes_or_no=True) is not None
     }
-    return StatedAmounts(
-        settled, frozenset(key for _name, key in judgments) - open_names
-    )
+    return StatedAmounts(settled, frozenset(judgments))
 
 
 def stated_amounts(

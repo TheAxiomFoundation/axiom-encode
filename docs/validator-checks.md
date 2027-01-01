@@ -2619,7 +2619,7 @@ holds:
   file, or a file that isn't behind the import, gives: the name of a rule, the target of a
   `source_relation` record such as `sets`, and the `member_relation` of a derived relation,
   since the engine reads all files with one list of names. The imported file itself has the
-  rule that the import names, and no record names the rule that hands it on.
+  rule that the import names, and no record names a rule of this file.
 - The comparison decides. The changed fact turns the comparison round. In the case and in
   the changed case the result is known, and it would be another one if the comparison alone
   came out the other way. A rule that reads an imported yes or no beside the comparison
@@ -2627,7 +2627,7 @@ holds:
   the case states it, and the file that it comes from has no imports, lists the facts that
   the yes or no reads, the changed one not among them, and uses no function in it. Its names
   are checked as in the point before: this file and every other one give none that stands in
-  it, and no record names the rule that hands the yes or no on.
+  it. No record in it names one of its own rules.
 
 So the finding also stays for:
 
@@ -2640,12 +2640,13 @@ So the finding also stays for:
 
 If a file behind any import of this file is missing, is a composition, or has a name twice
 or a merged key at its top, in `module`, in a rule, in a `source_relation` or in a
-`derived_relation`, nothing changes. The same goes for a fact with a common name that one of
-the files happens to use. Pairs of cases, rounding and formulas are checked as before.
-Whoever reviews the file checks that the import is the amount that the sentence means, and
-that the law doesn't tie it to the changed fact in another way. Names don't show that: for a
-destitute household only income received up to the date of application counts (7 CFR
-273.10(e)(3)(iv)), so there the day moves the full month's allotment too.
+`derived_relation`, nothing changes. The same goes if one of the files happens to use the
+fact's name, or the name of a rule that another file gives, for something else. Pairs of
+cases, rounding and formulas are checked as before. Whoever reviews the file checks that the
+import is the amount that the sentence means, and that the law doesn't tie it to the changed
+fact in another way. Names don't show that: for a destitute household only income received up
+to the date of application counts (7 CFR 273.10(e)(3)(iv)), so there the day moves the full
+month's allotment too.
 
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
