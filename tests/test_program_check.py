@@ -202,7 +202,13 @@ def test_the_check_takes_nothing_from_the_change(repo) -> None:
 
 def test_a_new_program_beside_the_old_ones_is_refused(repo) -> None:
     new = "programs/us-zz/snap-signed/fy-2026.yaml"
-    assert one(repo.refused({new: BY_HAND})) == f"{new}: no record"
+    other = BY_HAND.replace("us-zz/snap", "us-zz/snap-signed")
+    assert other != BY_HAND
+    assert one(repo.refused({new: other})) == f"{new}: no record"
+    repo.again()
+    name, script = repo.refused({new: BY_HAND})
+    assert name.startswith(f"{new}: {SNAP} has the same name (us-zz-snap)")
+    assert script == f"{new}: no record"
 
 
 @pytest.mark.parametrize(
