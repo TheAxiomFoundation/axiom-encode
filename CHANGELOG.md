@@ -1,3 +1,7 @@
+## 0.2.2592
+
+- Compare a new module's inputs list with its compiled inputs (#3512)
+
 ## 0.2.2591
 
 - Let a reviewed entry say that a place has its answer elsewhere (#3452)
