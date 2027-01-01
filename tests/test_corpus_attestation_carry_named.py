@@ -223,7 +223,7 @@ def test_a_name_in_a_signed_act_counts(tmp_path, name, section, cited):
 
 @pytest.mark.parametrize(
     "name, carries",
-    [("section 1087e", True), ("20 U.S.C. 1087e", True), ("26 U.S.C. 1087e", False)],
+    [("section 1087e", False), ("20 U.S.C. 1087e", True), ("26 U.S.C. 1087e", False)],
 )
 def test_an_act_that_names_the_section_of_the_unit(tmp_path, name, carries):
     """The same number in title 26 is another section."""
@@ -404,19 +404,124 @@ def test_other_rows_for_the_same_words_are_no_change(tmp_path, name):
     assert _carries(verdict), verdict
 
 
-@pytest.mark.parametrize("words, carries", [("(b) Pay.", True), ("(b) Tips.", False)])
+@pytest.mark.parametrize(
+    "before, after, carries",
+    [
+        ({"b": "(b) Pay."}, {"b": "(b) Pay."}, True),
+        ({"b": "(b) Pay."}, {"b": "(b) Tips."}, False),
+        # The words of each row are compared at its own path.
+        ({"a": "130 percent", "b": "30 percent"}, {"a": "130 percent"}, False),
+        ({"a": "$2,000", "b": "$3,000"}, {"a": "$3,000", "b": "$2,000"}, False),
+        (
+            {"a": "130 percent", "b": "30 percent"},
+            {"a": "130 percent", "b": "130 percent"},
+            False,
+        ),
+        ({"a": "Pay."}, {"a": "Pay.", "b": "Pay."}, False),
+        # A cut of a row that stays.
+        ({"a": "Pay. (1) Tips."}, {"a": "Pay. (1) Tips.", "a/1": "(1) Tips."}, True),
+        ({"a": "Pay. (1) Tips.", "a/1": "(1) Tips."}, {"a": "Pay. (1) Tips."}, True),
+        ({"a": "Pay."}, {"a": "Pay.", "b": {"heading": "New", "body": None}}, True),
+    ],
+)
 def test_a_section_that_neither_release_gives_as_one_text_keeps_its_rows(
-    tmp_path, words, carries
+    tmp_path, before, after, carries
 ):
-    part = f"{INCOME}/b"
+    before, after = (
+        {f"{INCOME}/{step}": words for step, words in rows.items()}
+        for rows in (before, after)
+    )
     verdict = _verdict(
         tmp_path,
         "See section 62.",
-        {part: "(b) Pay."},
-        {part: words},
+        before,
+        after,
         change=lambda views: _no_section_text(views, "view_a", "view_b"),
     )
     assert _carries(verdict) is carries, verdict
+
+
+NAME = "Income under section 62 of title 26"
+
+
+@pytest.mark.parametrize("where", ["unit", "above", "section", "cited", "above cited"])
+def test_a_name_in_a_heading_counts(tmp_path, where):
+    other = "us/statute/20/1099"
+    rows = {
+        "unit": {UNIT: {"body": "A rule.", "heading": NAME}},
+        "above": {f"{SECTION}/q": {"body": None, "heading": NAME}},
+        "section": {SECTION: {"body": None, "heading": NAME}},
+        "cited": {f"{other}/a": {"body": "A rule.", "heading": NAME}},
+        "above cited": {other: {"body": None, "heading": NAME}},
+    }[where]
+    for after, carries in ((OLD, True), (NEW, False)):
+        verdict = _verdict(
+            tmp_path,
+            "A rule.",
+            {INCOME: OLD},
+            {INCOME: after},
+            beside={f"{other}/a": "A rule.", **rows},
+            cited=(UNIT, f"{other}/a"),
+        )
+        assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "heading, carries",
+    [
+        ("\u00a7 1087e. Terms of loans", True),
+        ("Sec. 1087e Terms of loans", True),
+        ("Terms of loans, \u00a7 1087e", False),
+        ("\u00a7 1087e-1. Terms of loans", True),
+    ],
+)
+def test_the_number_of_a_section_in_its_own_heading_is_no_name(
+    tmp_path, heading, carries
+):
+    """Another set has (z) of the section."""
+
+    part = f"{SECTION}/z"
+    verdict = _verdict(
+        tmp_path,
+        "A rule.",
+        {part: OLD},
+        {part: NEW},
+        beside={SECTION: {"body": None, "heading": heading}},
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+def test_the_text_of_a_unit_that_the_file_does_not_cite_counts(tmp_path):
+    verdict = _verdict(
+        tmp_path, "See section 62.", {INCOME: OLD}, {INCOME: NEW}, cited=()
+    )
+    assert not _carries(verdict)
+
+
+def test_this_section_in_the_words_above_the_unit(tmp_path):
+    part = f"{SECTION}/z"
+    verdict = _verdict(
+        tmp_path,
+        "(A) wages;",
+        {part: OLD},
+        {part: NEW},
+        unit=f"{UNIT}/A",
+        beside={UNIT: "(4) Income, as in (z) of this section, is: (A) wages;"},
+    )
+    assert not _carries(verdict)
+
+
+def test_an_act_that_names_the_same_number_in_another_title(tmp_path):
+    unit, other = "us/statute/42/403/b", "us/statute/26/403"
+    row = {
+        "body": "It adds (b): a plan as in section 403(b) of the Internal Revenue Code.",
+        "metadata": {"document_type": "amendment_act", "amendment_target": unit},
+    }
+    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    options = {"unit": unit, "both": (MORE,)}
+    for after, carries in ((OLD, True), (NEW, False)):
+        verdict = _verdict(tmp_path, "(b) A.", {other: OLD}, {other: after}, **options)
+        assert _carries(verdict) is carries, verdict
 
 
 def test_a_name_in_an_act_on_a_state_law_counts(tmp_path):
@@ -465,25 +570,29 @@ def test_a_whole_section_in_place_of_a_part_of_it_counts(tmp_path, words, kept):
 
 @pytest.mark.parametrize(
     "before, after, carries",
-    [(False, True, False), (True, False, False), (True, True, True)],
+    [(None, "repealed", False), ("repealed", None, False), ("repealed",) * 2 + (True,)],
 )
+@pytest.mark.parametrize(
+    "path, whole", [(INCOME, True), (f"{INCOME}/b", True), (f"{INCOME}/b", False)]
+)
+@pytest.mark.parametrize("same_file", [True, False])
 def test_a_section_that_is_repealed_in_one_release_only(
-    tmp_path, before, after, carries
+    tmp_path, before, after, carries, path, whole, same_file
 ):
-    """Its words are the same in both."""
+    """Its words are the same in both, and its publisher's file can be too."""
 
-    def change(views):
-        for side, repealed in (("view_a", before), ("view_b", after)):
-            status = functools.partial(_status, views[side].repealed, repealed)
-            views[side] = dataclasses.replace(views[side], repealed=status)
-        return views
+    def rows(scope, status):
+        texts = {f"{INCOME}/b": "(b) Pay is wages."} | ({INCOME: OLD} if whole else {})
+        found = _from_file(scope, texts, None if same_file else "sources/us/no.txt")
+        found[path]["metadata"] = {"status": status}
+        return found
 
-    def _status(real, repealed, path):
-        return repealed if path == INCOME else real(path)
-
-    texts = ({INCOME: OLD}, {INCOME: OLD, f"{INCOME}/b": "(b) Pay is wages."})
-    verdict = _verdict(tmp_path, "See section 62.", *texts, change=change)
+    verdict = _verdict(
+        tmp_path, "See section 62.", rows(TAX, before), rows(TAX_NEXT, after)
+    )
     assert _carries(verdict) is carries, verdict
+    if not carries:
+        assert "repealed" in verdict.reasons[0]
 
 
 @pytest.mark.parametrize("after, carries", [(OLD, True), (NEW, False)])
@@ -649,6 +758,7 @@ def test_a_row_with_words_that_the_section_does_not_show_counts(
         ("view_a", "text"),
         ("view_a", "row_records"),
         ("view_a", "surrounding"),
+        ("view_a", "headings"),
         ("view_b", "text"),
         ("view_b", "row_records"),
     ],
@@ -776,6 +886,14 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("PL 105-33, sections 5301 through 5304, and 42 U.S.C. 1396a", "1396a@42"),
         ("P.L. 105-33, sections 61 and 62 of title 26", "61 62@26"),
         ("section 62 of P.L. 105-33", "62@law"),
+        ("Public Law 105-33\nSection 62 applies to pay", "62"),
+        ("Public Law 105-33,\nsection 62", ""),
+        ("P.L. 117-2, section 62 of the Int. Rev. Code", "62"),
+        ("Section 1 of the CAA 66 (P.L. 89-732) as amended", "1@law"),
+        ("section 62(a) of the Example Act (Pub. L. 99-272)", "62@law"),
+        ("section 62 of the Internal Revenue Code (Pub. L. 99-514)", "62"),
+        ("section 62 of the same title (Pub. L. 99-514)", "62"),
+        ("section 62 of the plan. See the act (Pub. L. 99-514)", "62"),
         ("subsection (b) of such section and section 62", "62"),
         ("section 62 without regard to subsection (b) thereof", "62"),
         ("section 62(a) of title 26 and (b)", "62@26"),
@@ -877,8 +995,8 @@ def _hashed(views, hashes):
         # A row that is gone: its words can come from the file of the row above it.
         ({"": "x", "/b": "y", "/c": "y"}, {"": "x", "/b": "y"}, False),
         ({"": "x", "/b": "y", "/b/1": "y"}, {"": "x", "/b": "y"}, True),
-        # Without a row above it the words are compared: all of (b) is there.
-        ({"/b": "y"}, {"/b": "y", "/c": "y"}, True),
+        # Without a row above it the words are compared: (c) is new.
+        ({"/b": "y"}, {"/b": "y", "/c": "y"}, False),
         # Each row has the file of the other one.
         ({"": "x", "/b": "y"}, {"": "y", "/b": "x"}, False),
         ({"": "x", "/b": "none"}, {"": "x", "/b": "none"}, False),

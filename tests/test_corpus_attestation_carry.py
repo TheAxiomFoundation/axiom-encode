@@ -393,6 +393,7 @@ def _view(unit=None, citations=None, row_scopes=None) -> CorpusView:
         row_records=lambda path: (),
         text=lambda path: "",
         surrounding=lambda path: (),
+        headings=lambda path: (),
     )
 
 
