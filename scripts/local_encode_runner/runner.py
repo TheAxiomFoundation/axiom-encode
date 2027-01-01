@@ -589,7 +589,8 @@ DEFAULTS = {
     "lock_file": "",
     "tmp_root": "",
     "max_attempts": 2,
-    "timeout_min": 15.0,
+    # Room for two encoder calls that stop after 900 silent seconds, and the checks.
+    "timeout_min": 45.0,
     "max_infra_retries_per_unit": 2,
     "abort_after_consecutive_infra": 3,
     "gap_seconds": 15.0,
@@ -2553,7 +2554,7 @@ def parse_args(argv=None):
     ap.add_argument("--policy-repo", help="clean rulespec-us worktree at current main")
     ap.add_argument("--model")
     ap.add_argument("--max-attempts", type=int, help="model attempts per unit (default 2)")
-    ap.add_argument("--timeout-min", type=float, help="wall timeout per attempt in minutes (default 15)")
+    ap.add_argument("--timeout-min", type=float, help="wall timeout per attempt in minutes (default 45)")
     ap.add_argument("--output-root")
     ap.add_argument("--run-name")
     ap.add_argument("--retry-refused", action="store_true",
