@@ -59,7 +59,7 @@ def _write(root, scope, texts):
     )
 
 
-def _code(root, scope=LOANS, **changes):
+def _code(root, scope=LOANS, hidden=None, **changes):
     texts = {
         SECTION: "Terms of loans.",
         UNIT: "(3) A borrower shall give other papers.",
@@ -76,6 +76,7 @@ def _code(root, scope=LOANS, **changes):
                 "citation_path": path,
                 "source_path": folder + "fixture-source.txt",
                 "body": body,
+                "metadata": hidden if hidden and path == NEXT_DOOR else {},
             }
             for path, body in texts.items()
         ],
@@ -96,7 +97,7 @@ def _verdict(
 ):
     """The unit is signed in ``old``; the new release adds ``added``."""
 
-    _code(root)
+    _code(root, hidden=options.pop("hidden", None))
     _write(root, SIGNED_ACT, _first_act())
     if added is not None:
         _write(root, ADDED, added)
@@ -105,11 +106,15 @@ def _verdict(
     b = _signed(root, "rel-b", list(new or (*old, ADDED)))
     keys = [TEST_RELEASE_PUBLIC_KEY]
     views = {"view_a": corpus_view(root, a, keys), "view_b": corpus_view(root, b, keys)}
-    change = options.pop("change", None)
-    if change is not None:
-        views = change(views)
+    if "change" in options:
+        views = options["change"](views)
     return classify_attestation_carry(
-        attestation, target=b, attested_releases=[a], cited_paths=cited, **views
+        attestation,
+        target=b,
+        attested_releases=[a],
+        cited_paths=cited,
+        dependency_paths=options.get("dependencies", ()),
+        **views,
     )
 
 
@@ -172,6 +177,21 @@ def test_a_target_that_is_not_surely_another_section_refuses(tmp_path, target):
         "20 U.S.C. 1071 et seq. applies.",
         "Part D of title IV of the Act applies.",
         "The Example Act of 1965 is amended.",
+        # The section by its number in the amended act, which the Code prints beside
+        # its own in the real texts: 20 U.S.C. 1087e is section 455.
+        "The plan under section 455(q) ends.",
+        "Section 455(q)(3) is amended by striking “other”.",
+        "Section 455(q) of the Example Act of 1965 is repealed.",
+        "Sections 451 through 460 of such Act are repealed.",
+        "Sections 401 and 455 of the Example Act of 1965 (20 U.S.C. 1070) are repealed.",
+        "§ 455(q) is repealed.",
+        "Each section after section 1080 is repealed.",
+        "Section ten hundred eighty-seven is repealed.",
+        "In title 20, United States Code, a borrower is a parent.",
+        "Title IV is amended by striking “borrower”.",
+        "Part D is amended by adding a new plan.",
+        "For purposes of this title, a borrower is a parent.",
+        "Section 2-1 is amended.",  # not the act's own section 2
     ],
 )
 def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
@@ -185,6 +205,9 @@ def test_a_text_that_can_speak_about_the_section_refuses(tmp_path, words):
         {"commencement_note": "It applies to loans under section 1087."},
         {"amends": [GRANTS, SECTION]},
         {"title": "Amendments of sections 1080 to 1090"},
+        {"title": "Amendments of title IV"},
+        {"scope_note": "title 20, United States Code"},
+        {"notes": [{"beside": "b", "text": ["Section 455(q) applies."]}]},
     ],
 )
 def test_metadata_that_names_the_section_refuses(tmp_path, metadata):
@@ -197,6 +220,69 @@ def test_an_act_on_a_section_that_the_module_cites_refuses(tmp_path):
     assert _verdict(tmp_path, act, cited=cited).status is CarryStatus.CARRIED
     _refused(_verdict(tmp_path, act, cited=(UNIT, GRANTS)))
     _refused(_verdict(tmp_path, act, cited=(UNIT, GRANTS + "/b")))
+    _refused(_verdict(tmp_path, act, dependencies=(GRANTS,)))
+
+
+def test_the_section_of_the_unit_counts_when_the_module_does_not_cite_it(tmp_path):
+    assert _verdict(tmp_path, _second_act(), cited=()).status is CarryStatus.CARRIED
+    _refused(_verdict(tmp_path, _second_act(amendment_target=UNIT), cited=()))
+
+
+def test_a_target_outside_the_code_refuses(tmp_path):
+    targets = [GRANTS, ACT_1]
+    _refused(_verdict(tmp_path, _second_act(amendment_target=targets)))
+
+
+def test_the_act_can_name_its_own_section(tmp_path):
+    act = _second_act(
+        title="Public Law 119-99, § 2(a)", note="Section 2(b) of it says when."
+    )
+    verdict = _verdict(tmp_path, act)
+    assert verdict.status is CarryStatus.CARRIED, verdict
+
+
+def test_an_act_in_the_scope_of_the_unit_that_names_its_target_in_words_refuses(
+    tmp_path,
+):
+    """Discovery drops such an act, so the release is not clear."""
+
+    hidden = {"document_type": "amendment_act", "amends": "the loan rules"}
+    _refused(_verdict(tmp_path, _second_act(), hidden=hidden))
+
+
+@pytest.mark.parametrize(
+    "change", [{"required_for_target": True}, {"match_tier": "title"}]
+)
+def test_an_added_act_that_discovery_binds_more_closely_refuses(tmp_path, change):
+    def closer(views):
+        unit = views["view_b"].unit
+
+        def other(requested):
+            found = unit(requested)
+            *signed, act = found.amendment_documents
+            return dataclasses.replace(
+                found,
+                amendment_documents=(*signed, dataclasses.replace(act, **change)),
+            )
+
+        return {**views, "view_b": dataclasses.replace(views["view_b"], unit=other)}
+
+    _refused(_verdict(tmp_path, _second_act(), change=closer))
+
+
+def test_an_unreadable_citation_in_the_attested_release_refuses(tmp_path):
+    def unreadable(views):
+        citation = views["view_a"].citation
+
+        def read(path):
+            if path == ACT_2:
+                raise ValueError("two rows hold it")
+            return citation(path)
+
+        plain = dataclasses.replace(views["view_a"], citation=read)
+        return {**views, "view_a": plain}
+
+    _refused(_verdict(tmp_path, _second_act(), change=unreadable))
 
 
 def test_one_added_act_on_the_unit_beside_a_harmless_one_refuses(tmp_path):
@@ -251,7 +337,15 @@ def test_a_signed_act_that_changed_or_left_refuses(tmp_path, body):
     if body:
         _write(tmp_path, SIGNED_ACT_NEXT, _first_act(body))
         new.append(SIGNED_ACT_NEXT)
-    _refused(_verdict(tmp_path, _second_act(), new=new))
+    verdict = _verdict(tmp_path, _second_act(), new=new)
+    _refused(verdict)
+    assert verdict.reasons == ("re-resolved unit object differs",)
+
+
+def test_a_heading_that_names_the_section_refuses(tmp_path):
+    act = _second_act()
+    act[ACT_2]["heading"] = "Changes of section 455"
+    _refused(_verdict(tmp_path, act))
 
 
 def test_a_changed_own_text_refuses(tmp_path):

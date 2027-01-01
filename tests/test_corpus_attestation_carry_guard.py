@@ -2495,3 +2495,27 @@ def test_guard_site_passes_the_parsed_manifest_hash():
     call = source[source.index("_attestation_carry.guard_carry_accepts(") :]
     call = call[: call.index("):")]
     assert "manifest_sha256=manifest_sha256" in call
+
+
+def test_the_guard_names_an_added_act_that_it_left_out(world):
+    corpus, _old, new, repo, holder = world
+    title = ("us", "statute", "2026-01-03-title-7")
+    other = {"citation_path": "us/statute/7/2015", "body": "s"}
+    _write(corpus, title, [{"citation_path": CITATION, "body": "unit words"}, other])
+    old = _release(corpus, "rel-title", [title], OLD)
+    holder["source_attestation"] = _attestation(old)
+    world = (corpus, old, new, repo, holder)
+    act = ("us", "statute", "2026-02-03-act-section-2")
+    citation = "us/statute/public-law/119-99-section-2"
+    metadata = {
+        "document_type": "amendment_act",
+        "amendment_target": "us/statute/7/2015",
+    }
+    body = "Section 6 of the Example Act (7 U.S.C. 2015) is repealed."
+    row = {"citation_path": citation, "body": body, "metadata": metadata}
+    _write(corpus, act, [row])
+    carry, report = _carry_to(world, [title, act])
+    assert _accepts(carry, holder) is True, report
+    assert report["carried_beside_added_acts"] == {"m.json": [citation]}
+    line = f"- carried beside an added act {citation}: m.json"
+    assert line in guard_carry_report_text(report).splitlines()

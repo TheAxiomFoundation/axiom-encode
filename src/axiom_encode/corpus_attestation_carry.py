@@ -7,7 +7,7 @@ new release serves the same source bytes. This module answers, per manifest,
 whether a weaker statement still holds after the move:
 
     everything the corpus resolver supplied for the unit (the unit object,
-    including amendment discovery), every reference that validation resolves
+    including amendment discovery, apart from the acts of rule 7), every reference that validation resolves
     for the module (route, text and files), the probe paths and the
     execution adapters' fixed rows are byte-identical in the new release B
     and resolve there as they did in the attested release A.
@@ -96,24 +96,28 @@ release objects' signatures, and from them:
    digests (``corpus_selector_lineage``; description prose only, the
    lineage baseline file is not read, so a succession recorded only there
    ends the chain), and the protected base commit holds the manifest byte for
-   byte. Rules 1 to 5 then apply between R and B unchanged.
+   byte. Rules 1 to 5 and 7 then apply between R and B unchanged.
 
 7. Added act on another section (rule 4 required, U.S. Code units only,
    ``_without_added_acts``): discovery gives an act that amends one section of
    a title to every unit of that title, so a release that adds such an act
    changes the amendment context of units that the act says nothing about. The
-   added document is left out of the comparison only when A holds no row at its
-   citation; the unit's provisions file stays; B has every document of A, byte
-   for byte and in A's order; the document declares a target, each target that
-   it declares is in another section than the unit and than every section of
-   the Code that the module cites or looks up for its imports; and neither its
-   text nor its metadata names one of these sections, a range that holds one,
-   or a part of the Code without a section
-   (``amendment_reach.amend_other_provisions_only``).
-   Everything else that the resolver gives for the unit must be equal. An added
-   document without a target of its own, as a commencement section is, gets no
-   such exception. The verdict lists what was left out
-   (``added_amendment_documents``).
+   added document is left out of the comparison only when
+
+   - A holds no row at its citation, and the unit's provisions file stays;
+   - it declares a target, and each one is in a section of the Code other than
+     that of the unit and those that the module cites or looks up for imports;
+   - it names none of these sections and no range that holds one
+     (``amendment_reach.amend_other_provisions_only``);
+   - it names no title, chapter, part, act or code as a whole, and no section
+     by another number than that of the Code: 20 U.S.C. 1087e is also section
+     455 of its act (``_names_law_by_other_words``).
+
+   Everything else that the resolver gives for the unit, with every document
+   of A, must be equal. An added document without a target of its own, as a
+   commencement section is, gets no such exception. An act that changes the
+   law of the unit without a word about its section is not found. The dry run
+   and the guard's report list what was left out.
 
 Only a verdict ``carried`` with ``resolution_checked: true`` is a carry proof
 (the guard accepts nothing else). Without both corpora the classifier checks
@@ -684,6 +688,49 @@ def _probe(view: CorpusView, path: str) -> tuple[object, ...]:
     return (resolved, status)
 
 
+# "Section 401(b)(1) of the Higher Education Act of 1965 (20 U.S.C. 1070a(b)(1))":
+# the number of the act, with that of the Code beside it.
+_SECTION_WITH_CODE_NUMBER = re.compile(
+    r"\bsection\s+\w+(?:\(\w+\))*(?:\s+of\s+the\s+[\w ]+\bAct(?:\s+of\s+\d{4})?)?"
+    r"\s+\(\d+\s+U\.S\.C\.\s+\w+(?:\(\w+\))*\)",
+    re.I,
+)
+_OTHER_WORDS_FOR_LAW = re.compile(
+    r"\bsec(?:tion|t|\.|\b)|§|\b(?:sub)?(?:title|chapter|part)s?\b|\bdivisions?\b"
+    r"|\b(?-i:Acts?|Codes?)\b",
+    re.I,
+)
+# A citation path, an address or one lower-case word, as each metadata key is.
+_NO_SENTENCE = re.compile(r"(?:us/|https?://)\S+|[a-z_]+")
+
+
+def _names_law_by_other_words(document: Any) -> bool:
+    """Rule 7: whether an act names a law in a way that its Code number doesn't show.
+
+    That is a title, a part or an act as a whole, or a section without its number
+    in the Code. The act's own section ("section 83001(b)(2)", "§ 83001(b)") is no such name.
+    """
+
+    from axiom_encode.harness.amendment_reach import _leaves
+
+    own = re.search(r"-section-(\w+)", document.citation_path)
+    own_section = re.compile(
+        rf"(?:\bsection|§)\s+{re.escape(own[1])}(?:\(\w+\))*(?![\w(-])"
+        if own
+        else r"(?!)",
+        re.I,
+    )
+    # The metadata hold the title, or the heading in its place.
+    texts = [str(value) for _, value in _leaves(document.metadata, frozenset())]
+    return any(
+        _OTHER_WORDS_FOR_LAW.search(
+            own_section.sub(" ", _SECTION_WITH_CODE_NUMBER.sub(" ", text))
+        )
+        for text in (document.body, *texts)
+        if not _NO_SENTENCE.fullmatch(text)
+    )
+
+
 def _without_added_acts(
     requested: str,
     unit_a: ResolvedUnitEvidence,
@@ -714,7 +761,13 @@ def _without_added_acts(
     if not added:
         return None
     for document in added:
-        if not any(_amendment_provision_targets(document.metadata)):
+        targets = [*_amendment_provision_targets(document.metadata)]
+        if not targets or _names_law_by_other_words(document):
+            return None
+        if any(
+            path[:2] != ("us", "statute") or not path[2][0].isdigit()
+            for path in targets
+        ):
             return None
         try:
             view_a.citation(document.citation_path)
@@ -3506,6 +3559,10 @@ def guard_carry_accepts(
             carry.report.setdefault("carried_from_successor_file", {})[
                 manifest_label
             ] = verdict.successor_file
+        if verdict.added_amendment_documents:
+            carry.report.setdefault("carried_beside_added_acts", {})[manifest_label] = (
+                list(verdict.added_amendment_documents)
+            )
         if earlier_name is not None:
             carry.report.setdefault("carried_from_earlier_release", {})[
                 manifest_label
@@ -3632,6 +3689,12 @@ def guard_carry_report_text(report: Mapping[str, Any]) -> str:
         lines.extend(
             f"- not carried ({status}) {label}"
             for label, status in sorted(refused.items())
+        )
+        lines.extend(
+            f"- carried beside an added act {', '.join(acts)}: {label}"
+            for label, acts in sorted(
+                dict(report.get("carried_beside_added_acts", {})).items()
+            )
         )
         lines.extend(
             f"- carried from earlier release {release}: {label}"
