@@ -67,7 +67,19 @@ _CASES = {
 }
 # "Paragraph (1) shall not apply if:" has one condition: these words are its result.
 _RESULT = re.compile(r"(?:shall|does)\s+not\s+apply", re.IGNORECASE)
-_BARE = re.compile(r"(?:if|unless|when)\s*[:\u2014]", re.IGNORECASE)
+# "If the member is:" says no more than "if:" where the clause speaks of this member.
+_BARE = re.compile(
+    r"(?:if|unless|when)(?:\s+(?:the|such)\s+(?P<one>[a-z]+)\s+(?:is|are))?\s*[:\u2014]",
+    re.IGNORECASE,
+)
+_ARTICLE = r"(?:an?|any|each|every|no|all|the)\s+"
+_VERB = r"(?:shall|may|must|will|can|cannot|is|are|does|do|has|have)"
+# A second list, or a limit that the check for conditions doesn't read as one.
+_MORE = re.compile(
+    r"[:;\u2013\u2014]|\b(?:after|before|during|once|only|provided|that|until|where|"
+    r"which|while|who|whom|whose|within|without)\b",
+    re.IGNORECASE,
+)
 _WRITTEN = (
     "Answer these questions in writing for every new version of the file or of its cases."
     " The answers carry the SHA-256 of the file, its cases{other} and this entry."
@@ -245,16 +257,38 @@ def valid(row):
 
 
 def bare(text):
-    """Whether the only condition of a clause is an "if" with a list below it."""
+    """Whether the only condition of a clause is an "if" with a list below it.
+
+    The "if" can name the one that the clause speaks of, as in "if the member is:".
+    """
     from . import source_completeness as sc
 
     words = sc._source_exception_condition_text(text).strip()
     *before, last = sc._source_exception_or_applicability_matches(text) or [None]
-    return _BARE.fullmatch(words) is not None and (
-        not before
-        or len(before) == 1
-        and _RESULT.fullmatch(before[0].group()) is not None
-        and not text[before[0].end() : last.start()].strip()
+    condition = _BARE.fullmatch(words)
+    if condition is None or any(not _RESULT.fullmatch(cue.group()) for cue in before):
+        return False
+    between = text[before[0].end() : last.start()].strip() if before else ""
+    one = condition["one"]
+    return not between if one is None else _speaks_of(one, text, before, last, between)
+
+
+def _speaks_of(one, text, before, last, between):
+    """Whether a clause says something of this one and holds no other list or limit.
+
+    The one is its subject, or stands alone behind "shall not apply to". It's named once.
+    """
+    from . import source_completeness as sc
+
+    said = sc._strip_source_clause_marker(text[: last.start()]).strip()
+    if before:
+        form, words = rf"to\s+(?:{_ARTICLE})?{one}", between
+    else:
+        form, words = rf"(?:{_ARTICLE})?{one}\s+{_VERB}\b.*", said
+    return (
+        re.fullmatch(form, words, re.IGNORECASE | re.DOTALL) is not None
+        and len(re.findall(rf"\b{one}\b", said, re.IGNORECASE)) == 1
+        and _MORE.search(said) is None
     )
 
 

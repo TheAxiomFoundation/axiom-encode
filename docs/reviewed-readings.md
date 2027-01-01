@@ -25,8 +25,10 @@ clause that holds the phrase; words before the first such clause belong to the
 rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes no second one.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
-  the phrase. It doesn't examine whether the words are a class or whether the
-  operand is that class.
+  the phrase. A number word such as "one" in "one of the following ways" counts
+  as a number here if it stands whole inside the phrase: in "twenty-one of the
+  ways", a phrase that begins at "one" settles nothing. It doesn't examine
+  whether the words are a class or whether the operand is that class.
 * `replaced_wording` makes the same exchange. Add `replaced_by` with
   `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every
@@ -431,6 +433,14 @@ list does to it when it is met.
 
 * The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
   not apply" right before them counts as the result.
+* Before the colon or dash can also stand "the" or "such", one plain word and "is" or "are", if
+  the clause speaks of the same one: "Paragraph (2) shall not apply to an individual if the
+  individual is—". The word then stands once before the condition, in one of two places. It is
+  the clause's subject, with a verb such as "shall", "may" or "is" right behind it, or it stands
+  alone between "shall not apply to" and the condition. An article can stand before it. The
+  clause has no other colon, dash or semicolon, and before the condition no word such as
+  "before", "during", "until", "where" or "who". Any other word in the condition, such as "not"
+  or "studies and", keeps the demand.
 * Each name stands for one rule, fact or import of the file, and the formula language has no
   other use for it. The file has no `source_relation` of the type `sets` and imports no whole
   module. Each formula stands in a version, with its days under `effective_from` and
