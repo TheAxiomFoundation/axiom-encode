@@ -41,6 +41,12 @@ PAGE = f"{CHAPTER}/reports"
 UNIT = f"{PAGE}/block-2"
 WHERE = f"{PAGE}/block-11"
 TITLE = {"body": None, "heading": "Reports of a change"}
+# The signed block when its text stands in the rows below it.
+IN_PARTS = {
+    UNIT: {"heading": "When", "body": None},
+    f"{UNIT}/a": "Report a move within ten days.",
+    f"{UNIT}/b": "Report a birth within a month.",
+}
 
 
 def _page(**changes) -> dict:
@@ -69,6 +75,14 @@ CHANGES = {
     "a word": (_with("1", body="A household of office workers."), ["1"]),
     "a word, in the last block": (_with("11", body="At any office."), ["11"]),
     "a heading": (_with("3", heading="How, in summer"), ["3"]),
+    "a word goes from the text to the heading": (
+        _with("3", heading="How By", body="telephone or in person."),
+        ["3"],
+    ),
+    "a letter goes from the text to the heading": (
+        _with("3", heading="HowB", body="y telephone or in person."),
+        ["3"],
+    ),
     "a block more": (
         _page(b4={"heading": "Exceptions", "body": "No report in May."}),
         ["4"],
@@ -85,7 +99,7 @@ CHANGES = {
 }
 
 
-def _moves(root, next_texts, *, texts=None, unit=UNIT):
+def _moves(root, next_texts, *, texts=None):
     """The whole page moves to a new set, with the signed block."""
 
     texts = {PAGE: TITLE, **(texts or _page())}
@@ -93,21 +107,24 @@ def _moves(root, next_texts, *, texts=None, unit=UNIT):
     _write_rows(root, BOOK_NEXT, _rows(BOOK_NEXT, {PAGE: TITLE, **next_texts}))
     return _classify(
         root,
-        _real_attestation(root, [BOOK], unit),
+        _real_attestation(root, [BOOK], UNIT),
         old=[BOOK],
         new=[BOOK_NEXT],
-        cited_paths=[unit],
+        cited_paths=[UNIT],
     )
 
 
-def _in_two_sets(root, next_texts, *, title=False, stays=False, unit=UNIT):
+def _in_two_sets(root, next_texts, *, title=False, stays=False, unit=None):
     """The signed block stays in its set; the page's other blocks are in MORE.
 
     MORE is replaced. ``title`` puts the row of the page in it too. With ``stays``
-    the last block is in the set that stays.
+    the last block is in the set that stays. ``unit`` is the signed block in
+    other rows.
     """
 
-    own = {unit: _page()[unit], **({WHERE: _page()[WHERE]} if stays else {})}
+    own = unit or {UNIT: _page()[UNIT]}
+    if stays:
+        own = {**own, WHERE: _page()[WHERE]}
     above = {PAGE: TITLE} if title else {}
     _write_rows(root, BOOK, _rows(BOOK, own))
     for scope, texts in ((MORE, _page()), (MORE_NEXT, next_texts)):
@@ -115,10 +132,10 @@ def _in_two_sets(root, next_texts, *, title=False, stays=False, unit=UNIT):
         _write_rows(root, scope, _rows(scope, {**above, **rest}))
     return _classify(
         root,
-        _real_attestation(root, [BOOK, MORE], unit),
+        _real_attestation(root, [BOOK, MORE], UNIT),
         old=[BOOK, MORE],
         new=[BOOK, MORE_NEXT],
-        cited_paths=[unit],
+        cited_paths=[UNIT],
     )
 
 
@@ -149,6 +166,18 @@ def test_a_page_that_moves_and_differs_in_another_block_refuses(tmp_path, change
 def test_another_set_with_the_rest_of_the_page_differs(tmp_path, change, title):
     texts, numbers = CHANGES[change]
     _assert_named(_in_two_sets(tmp_path, texts, title=title), numbers)
+
+
+@pytest.mark.parametrize("change", [None, *sorted(CHANGES)])
+def test_a_signed_block_in_parts_is_compared_too(tmp_path, change):
+    """Its text is put together from the rows below it."""
+
+    texts, numbers = CHANGES[change] if change else (_page(), [])
+    verdict = _in_two_sets(tmp_path, texts, unit=IN_PARTS)
+    if change:
+        _assert_named(verdict, numbers)
+    else:
+        assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
 def test_a_set_that_brings_a_first_other_block_refuses(tmp_path):
@@ -238,15 +267,40 @@ def test_a_unit_that_is_no_block_has_no_other_blocks(tmp_path, scope, scope_next
     assert verdict.status is CarryStatus.CARRIED, verdict.reasons
 
 
-def test_the_blocks_are_those_that_the_encoder_reads(tmp_path):
+def _numbers(release, unit) -> list[str]:
+    """The numbers of the unit's other blocks; all stand on its own page."""
+
+    found = [path.rpartition("/block-") for path, _ in _read(release, unit)]
+    assert {page for page, _, _ in found} <= {unit.rpartition("/block-")[0]}
+    return [number for _, _, number in found]
+
+
+def _read(release, unit):
+    return carry._view_of(release).unit(unit).page_blocks
+
+
+def test_a_page_below_has_its_own_blocks(tmp_path):
+    below = {
+        f"{PAGE}/farms/block-{number}": f"Farms, part {number}."
+        for number in ("1", "2", "4")
+    }
+    _write_rows(tmp_path, BOOK, _rows(BOOK, {**_page(), **below}))
+    release = bind_test_corpus_release(tmp_path, "rel-a", [BOOK])
+    assert _numbers(release, UNIT) == ["1", "3", "11"]
+    assert _numbers(release, f"{PAGE}/farms/block-2") == ["1", "4"]
+
+
+@pytest.mark.parametrize("unit", [{}, IN_PARTS], ids=["one row", "in parts"])
+def test_the_blocks_are_those_that_the_encoder_reads(tmp_path, unit):
     """The same paths in the same order as in the encoder's own input."""
 
-    _write_rows(tmp_path, BOOK, _rows(BOOK, {PAGE: TITLE, **_reversed(_page())}))
+    texts = {PAGE: TITLE, **_reversed({**_page(), **unit})}
+    _write_rows(tmp_path, BOOK, _rows(BOOK, texts))
     release = bind_test_corpus_release(tmp_path, "rel-a", [BOOK])
     given = surrounding_context.surrounding_context(UNIT, release).page_blocks
-    read = carry._view_of(release).unit(UNIT).page_blocks
-    assert [path for path, _digest in read] == [block.citation_path for block in given]
-    assert [path.rpartition("-")[2] for path, _digest in read] == ["1", "3", "11"]
+    read = [path for path, _digest in _read(release, UNIT)]
+    assert read == [block.citation_path for block in given]
+    assert _numbers(release, UNIT) == ["1", "3", "11"]
 
 
 # --- the guard ---------------------------------------------------------------------

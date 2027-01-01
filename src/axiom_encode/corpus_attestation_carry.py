@@ -7,8 +7,7 @@ new release serves the same source bytes. This module answers, per manifest,
 whether a weaker statement still holds after the move:
 
     everything the corpus resolver supplied for the unit (the unit object,
-    including amendment discovery), the other blocks of the unit's manual
-    page, every reference that validation resolves
+    including amendment discovery), every reference that validation resolves
     for the module (route, text and files), the probe paths and the
     execution adapters' fixed rows are byte-identical in the new release B
     and resolve there as they did in the attested release A.
@@ -47,9 +46,9 @@ release objects' signatures, and from them:
    path and every import candidate resolve identically in A and B (same
    route, same text, same rows in artifacts byte-identical in both); the
    unit's A resolution equals the manifest's attestation; for a unit that is a
-   block of a manual page, the other blocks that the encoder and the reviewer
-   read beside it (``surrounding_context.page_blocks``) have the same headings
-   and words in the same order, however long the page is; the unit's amendment
+   block of a manual page, the page's other blocks that have their own text
+   (``surrounding_context.page_blocks``) have the same numbers, headings and
+   text in both, however long the page is; the unit's amendment
    context (documents and request) is absent in both or identical in both, and
    every amendment document resolves identically; and no row of an unchanged
    closed-pair artifact or of a successor file (rule 5) names another scope
@@ -2388,7 +2387,11 @@ def _view_of(local: Any) -> CorpusView:
     @functools.cache
     def _manual_rows(jurisdiction: str) -> Mapping[str, Any]:
         rows = iter_active_local_corpus_rows(
-            local, jurisdiction=jurisdiction, document_class="manual"
+            local,
+            jurisdiction=jurisdiction,
+            document_class="manual",
+            # As for the encoder: a block's text can stand in the rows below it.
+            include_bodyless=True,
         )
         # Kept for every unit of the manual, without the notes that no one reads.
         return {row.row.citation_path: replace(row, metadata={}) for row in rows}
