@@ -15,6 +15,7 @@ import pytest
 from axiom_encode import cli
 from axiom_encode.constants import RULESPEC_ATOMIC_MODULE_ROOTS
 from axiom_encode.harness import evals
+from tests.environment_assertions import Names, hides_environment, unset_variable
 
 FOLDER = Path(__file__).parents[1] / "scripts" / "local_encode_runner"
 CITATION = "us-zz/manual/agency/chapter-1/block-2"
@@ -105,6 +106,7 @@ def started(runner, monkeypatch):
 
     commands, real = Commands(), subprocess.Popen
 
+    @hides_environment
     def popen(argv, *args, **kwargs):
         if argv[0].startswith("/usr/bin/"):
             return real(argv, *args, **kwargs)
@@ -114,8 +116,8 @@ def started(runner, monkeypatch):
         kwargs["stdout"].flush()
         return types.SimpleNamespace(wait=lambda timeout=None: 2, returncode=2)
 
-    for name in runner.forbidden_env_names(os.environ):
-        monkeypatch.delenv(name)
+    for name in runner.forbidden_env_names(Names(os.environ)):
+        unset_variable(monkeypatch, name)
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(runner.signal, "signal", lambda *_args: None)
     monkeypatch.setattr(
@@ -315,8 +317,10 @@ def test_a_runtime_without_the_flag_is_refused_only_for_a_list(
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *_args, **_kwargs: types.SimpleNamespace(
-            returncode=0, stdout=older, stderr=""
+        hides_environment(
+            lambda *_args, **_kwargs: types.SimpleNamespace(
+                returncode=0, stdout=older, stderr=""
+            )
         ),
     )
     controller.units = [_row()]
@@ -441,6 +445,7 @@ def parallel_run(runner, parallel, tmp_path, policy, started, monkeypatch):
     monkeypatch.setattr(parallel, "process_table", dict)
     monkeypatch.setattr(parallel.ParallelRunner, "layout_problems", lambda _self: [])
 
+    @hides_environment
     def start(rows, workers=1, **cfg):
         config = _serial(runner, tmp_path, policy, rows, **cfg).cfg
         args = parallel.parse_args(
