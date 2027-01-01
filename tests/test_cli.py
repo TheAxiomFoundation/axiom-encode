@@ -58699,6 +58699,27 @@ def test_a_state_unit_may_require_a_module_of_its_country(tmp_path: Path, unit):
     ) == ("us:regulations/7-cfr/273/10/e/1",)
 
 
+def test_a_state_module_imports_the_module_of_its_country(tmp_path: Path):
+    """The finished file of a State unit counts only with the `us:` import path."""
+
+    targets = _resolve_required_import_of(
+        tmp_path, "us/regulations/7-cfr/273/10/e/1.yaml"
+    )
+    finished = tmp_path / "block-4.yaml"
+
+    def issues(item):
+        finished.write_text(f"format: rulespec/v1\nimports:\n- {item}\nrules: []\n")
+        return _required_generated_import_issues(finished, targets)
+
+    assert issues("us:regulations/7-cfr/273/10/e/1#allotment") == []
+    missing = [
+        "Generated target must directly import at least one exported symbol from "
+        "required atomic module us:regulations/7-cfr/273/10/e/1"
+    ]
+    assert issues("us-az:regulations/7-cfr/273/10/e/1#allotment") == missing
+    assert issues("us:regulations/7-cfr/273/10/e/2#allotment") == missing
+
+
 @pytest.mark.parametrize(
     ("unit", "required"),
     [
@@ -58717,8 +58738,12 @@ def test_a_state_unit_may_require_a_module_of_its_country(tmp_path: Path, unit):
 def test_a_required_import_outside_the_unit_and_its_country_is_refused(
     tmp_path: Path, unit, required
 ):
-    with pytest.raises(ValueError, match="requested jurisdiction or its country"):
+    with pytest.raises(ValueError) as refused:
         _resolve_required_import_of(tmp_path, required, unit=unit)
+    assert str(refused.value) == (
+        "required import must be a canonical checkout-relative atomic "
+        "RuleSpec in the requested jurisdiction"
+    )
 
 
 @pytest.mark.parametrize(
@@ -58748,19 +58773,44 @@ def test_a_country_module_with_other_imports_is_accepted(tmp_path: Path):
         modules={
             "us/policies/a/b.yaml": (
                 "imports:\n- us:policies/a/c#x\n- us:policies/des/block-4#other\n"
-                "- us:policies/a/absent#y\n- 5\n"
+                "- us:policies/a/absent#y\n"
             ),
             "us/policies/a/c.yaml": "imports:\n- us:policies/a/b#y\n",
         },
     ) == ("us:policies/a/b",)
 
 
-def test_a_country_module_with_unreadable_imports_is_refused(tmp_path: Path):
+@pytest.mark.parametrize("other", ["us-ca:policies/x/y#z", "uk:policies/x/y#z"])
+def test_a_country_module_that_imports_another_jurisdiction_is_refused(
+    tmp_path: Path, other
+):
+    with pytest.raises(ValueError, match="imports a module of another jurisdiction"):
+        _resolve_required_import_of(
+            tmp_path,
+            "us/policies/a/b.yaml",
+            modules={
+                "us/policies/a/b.yaml": "imports:\n- us:policies/a/c#x\n",
+                "us/policies/a/c.yaml": f"imports:\n- {other}\n",
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "imports",
+    [
+        "imports: [unclosed\n",
+        "imports:\n  amount: us-az:policies/des/block-4#amount\n",
+        "imports:\n- amount: us-az:policies/des/block-4#amount\n",
+        "imports:\n- us-az:policies/des//block-4#amount\n",
+        "imports: us-az:policies/des//block-4#amount\n",
+    ],
+)
+def test_a_country_module_with_unreadable_imports_is_refused(tmp_path: Path, imports):
     with pytest.raises(ValueError, match="cannot be read") as refused:
         _resolve_required_import_of(
             tmp_path,
             "us/policies/a/b.yaml",
-            modules={"us/policies/a/b.yaml": "imports: [unclosed\n"},
+            modules={"us/policies/a/b.yaml": imports},
         )
     assert str(tmp_path) not in str(refused.value)
 

@@ -45692,10 +45692,12 @@ def _rulespec_imports_reach(
 ) -> bool:
     """Whether the module ``start`` imports ``goal``, directly or through others.
 
-    Both paths are checkout-relative. A module that cannot be read raises a
-    ``ValueError``, so an open question never counts as "no".
+    Both paths are checkout-relative. An import that cannot be read raises a
+    ``ValueError``, so an open question never counts as "no". So does an import
+    from a jurisdiction that is neither that of ``goal`` nor that of ``start``.
     """
 
+    allowed = {start.parts[0], goal.parts[0]}
     waiting, seen = [start], {start}
     while waiting:
         current = waiting.pop()
@@ -45712,13 +45714,24 @@ def _rulespec_imports_reach(
                 f"({type(exc).__name__})"
             ) from None
         imports = payload.get("imports") if isinstance(payload, dict) else None
-        for item in imports if isinstance(imports, list) else ():
-            if not isinstance(item, str):
+        for item in imports if isinstance(imports, list) else [imports]:
+            if item is None:
                 continue
-            target = item if ":" in item else f"{current.parts[0]}:{item}"
-            reference = _parse_rulespec_target(target.split("#", 1)[0])
+            target = str(item) if ":" in str(item) else f"{current.parts[0]}:{item}"
+            reference = (
+                _parse_rulespec_target(target.split("#", 1)[0])
+                if isinstance(item, str)
+                else None
+            )
             if reference is None:
-                continue
+                raise ValueError(
+                    f"required import {start}: an import of {current} cannot be read"
+                )
+            if reference.prefix not in allowed:
+                raise ValueError(
+                    f"required import {start}: {current} imports a module of "
+                    f"another jurisdiction ({reference.prefix})"
+                )
             module = Path(reference.prefix) / reference.relative_path
             if module == goal:
                 return True
@@ -45768,7 +45781,7 @@ def _resolve_required_import_rulespec_paths(
         ):
             raise ValueError(
                 "required import must be a canonical checkout-relative atomic "
-                f"RuleSpec in the requested jurisdiction or its country: {raw_path}"
+                "RuleSpec in the requested jurisdiction"
             )
         if relative == target_checkout_relative:
             raise ValueError("required import must differ from the generated target")
