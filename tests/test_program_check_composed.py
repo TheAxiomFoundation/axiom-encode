@@ -239,9 +239,12 @@ def test_a_program_that_stood_there_before_is_written_again_too(repo) -> None:
     said = one(repo.refused({PROGRAM_FILE: repo.program}))
     assert said == f"{PROGRAM_FILE}: a program of the composer comes with its request"
     repo.again()
+    # Main's last change took both away, so they may come back together.
     back = {PROGRAM_FILE: repo.program, STANDS: repo.request}
-    said = one(repo.refused(back))
-    assert said.endswith(f"its request {STANDS} doesn't wait on main, at {WAITS}")
+    assert repo.refused(back) == []
+    repo.again()
+    said = one(repo.refused({**back, PROGRAM_FILE: f"{repo.program}# more\n"}))
+    assert "the committed bytes differ" in said
     repo.again()
     assert repo.refused({WAITS: repo.request}) == []
     repo.land()
@@ -398,6 +401,11 @@ def test_no_other_change_of_the_waivers_comes_with_the_program(
     repo.commit("waivers")
     said = one(repo.refused({**repo.built, **change}))
     assert said.startswith(f"{PROGRAM_FILE}: {', '.join(left)} can't change together")
+
+
+def test_a_first_list_of_waivers_does_not_come_with_it(repo) -> None:
+    said = one(repo.refused({**repo.built, **_waivers(_gaps(_record("active", "2")))}))
+    assert "can't change together" in said
 
 
 def test_an_expired_or_executable_list_does_not_come_with_it(repo) -> None:

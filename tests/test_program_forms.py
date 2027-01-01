@@ -583,7 +583,8 @@ def test_a_file_outside_the_pool_stops_nothing(program: Program) -> None:
 
     program.file("root", _usd("out", "asked"))
     path = program.file("aside", _usd("asked", "1"))
-    program.map(pool=[f"{MANUAL}/root"])
+    left = {"slot": "asked", "unit": f"{MANUAL}/aside", "note": "on purpose"}
+    program.map(pool=[f"{MANUAL}/root"], unfilled=[left])
     for text in (*ODD, PAGE.replace("name: pay", "name: on")):
         path.write_text(text.replace("name: odd", "name: asked"))
         assert program.reasons() == []
