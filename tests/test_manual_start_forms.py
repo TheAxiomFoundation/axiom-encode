@@ -204,6 +204,12 @@ KNOWN_BAD = [
     ("The program began July 1, 2008 until the grant ran out.", "2008-07-01"),
     ("The program began July 1, 2008 and ran through June 30, 2010.", "2008-07-01"),
     ("The original implementation date of June 1, 2012 was postponed.", "2012-06-01"),
+    # A proposed, original, tentative, old or prior date in front of the label.
+    ("Proposed Effective Date: 10/01/2027", "2027-10-01"),
+    ("Original Effective Date: 01/01/2010", "2010-01-01"),
+    ("Tentative Implementation Date: 03/01/2026", "2026-03-01"),
+    ("Old table \u2014 effective 7/1/2019", "2019-07-01"),
+    ("Prior Effective Date: 10/01/2025", "2025-10-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -458,6 +464,35 @@ def test_other_bases_still_hold_without_a_printed_start():
     assert sde.start_basis(unit, start, source_text=text) == "metadata"
 
 
+def test_the_heading_basis_holds_with_the_forms_on():
+    assert sde.needs_printed_start_form((MANUAL,))
+    headed = evidence(publisher_heading="Effective: October 1, 2024")
+    text = "Revised 10/1/2024. The household receives it."
+    assert sde.start_basis(headed, date(2024, 10, 1), source_text=text) == "heading"
+
+
+def test_the_snapshot_basis_holds_with_the_forms_on():
+    assert sde.needs_printed_start_form((MANUAL,))
+    text = "The household receives the allowance when it pays the expense."
+    assert sde.start_basis(evidence(), date(2026, 8, 1), source_text=text) == "snapshot"
+
+
+def test_the_page_line_basis_holds_with_the_forms_on(tmp_path):
+    from tests.test_start_date_page_line import (
+        ACCEPTED,
+        LINE,
+        START,
+        atom,
+        checked,
+        page,
+        rules,
+    )
+
+    # "effective 03/01/2026" inside the last line is in no start form.
+    assert not any(sde._in_start_form(LINE, place) for place in range(len(LINE)))
+    assert checked(tmp_path, page(LINE), rules(START, atom(LINE))) == ACCEPTED
+
+
 def test_the_message_names_the_start_forms():
     text = "MA-3235 QUALIFIED MEDICARE BENEFICIARY REVISED 12/18/18 Income rules."
     assert found(module("2018-12-18"), evidence(), text=text) == [
@@ -594,6 +629,30 @@ LIST_WORDS = [
         r"changed",
         "Page Changed Effective October 1, 2026",
         "2026-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "proposed",
+        "Proposed Effective Date: 10/01/2027",
+        "2027-10-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "original",
+        "Original Effective Date: 01/01/2010",
+        "2010-01-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "tentative",
+        "Tentative Implementation Date: 03/01/2026",
+        "2026-03-01",
+    ),
+    (
+        "_NEGATION_NEXT_TO_START",
+        "old",
+        "Old table \u2014 effective 7/1/2019",
+        "2019-07-01",
     ),
     # A clause that opens with a change of the page.
     (

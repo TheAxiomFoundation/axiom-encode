@@ -2410,12 +2410,12 @@ _IMPLEMENTATION_DATE_LABEL = re.compile(
 _CLAUSE_OLDER_DOCUMENT = re.compile(
     r"\b(?:supersed\w*|repeal\w*|rescind\w*)\b", re.IGNORECASE
 )
-# A negation, an older rule or a change of the page in the two words directly in
-# front of the start word: "no longer effective", "Prior Effective Date", "has been
-# updated effective".
+# A negation, an older, proposed or tentative rule or a change of the page in the
+# two words directly in front of the start word: "no longer effective", "Prior
+# Effective Date", "Proposed Effective Date", "has been updated effective".
 _NEGATION_NEXT_TO_START = re.compile(
     r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|replac\w*|updated"
-    r"|revised|changed)\b\W*(?:\w+\W*)?\Z",
+    r"|revised|changed|proposed|original|tentative|old)\b\W*(?:\w+\W*)?\Z",
     re.IGNORECASE,
 )
 # A clause that opens with a change of the page: the log of the page ("Updated to
@@ -2474,7 +2474,8 @@ def _start_form(text: str, place: int) -> str | None:
         found = shape.search(before)
         if found and not _start_word_refused(before, found.start()):
             return form
-    if _IMPLEMENTATION_DATE_LABEL.search(before):
+    found = _IMPLEMENTATION_DATE_LABEL.search(before)
+    if found and not _start_word_refused(before, found.start()):
         return "implementation"
     return None
 
