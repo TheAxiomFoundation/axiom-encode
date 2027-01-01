@@ -47,6 +47,12 @@ fact that the caller supplies, so the outline can't list those facts, and the
 call is told so. The outline does not list recorded readings either: when the
 module is cut at a reading, each call is told which readings it shows.
 
+Every call repeats the text around the unit. When a call would be above
+:data:`MAX_PROMPT_BYTES`, the caller plans the calls again with smaller
+companion chunks (:data:`SMALLER_TEST_CHARS`). The text around the unit stays
+the same in every call, and the calls together still show every chunk. A
+candidate whose calls fit keeps its plan.
+
 The cost is bounded: at most :data:`MAX_CHUNKS_PER_FILE` chunks for one text
 and at most :data:`MAX_REVIEW_CALLS` calls for one unit. A candidate that
 needs more, or that has a text that cannot be split, has no plan here. The
@@ -76,6 +82,9 @@ SINGLE_CALL_SOURCE_CHARS = 4000
 CHUNK_RULESPEC_CHARS = 24_000
 CHUNK_TEST_CHARS = 24_000
 CHUNK_SOURCE_CHARS = 24_000
+# The largest companion chunk when a call with the size above does not fit
+# MAX_PROMPT_BYTES: each size is tried in order until every call fits.
+SMALLER_TEST_CHARS = (16_000, 12_000, 8_000)
 # The outline of a module with several chunks: one line per import, unit,
 # input and rule. A name or an attribute is shown only when it is a plain
 # identifier of the stated form.
@@ -450,22 +459,26 @@ def companion_case_cuts(text: str, budget: int) -> list[int] | None:
 
 
 def chunk_companion_test(
-    text: str, max_chunks: int = MAX_CHUNKS_PER_FILE
+    text: str,
+    max_chunks: int = MAX_CHUNKS_PER_FILE,
+    budget: int = CHUNK_TEST_CHARS,
 ) -> tuple[ChunkedText | None, tuple[str, ...]]:
     """The chunks of a companion test, and where each chunk cuts a test case.
+
+    ``budget`` is the largest chunk, in characters.
 
     The second value is empty when no test case is cut. Otherwise it holds one
     sentence part for each chunk (:func:`_case_positions`).
     """
 
-    whole_cases = chunk_yaml(text, CHUNK_TEST_CHARS, max_chunks)
+    whole_cases = chunk_yaml(text, budget, max_chunks)
     if whole_cases is not None:
         return whole_cases, ()
     chunked = chunk_yaml(
         text,
-        CHUNK_TEST_CHARS,
+        budget,
         max_chunks,
-        lambda value: companion_case_cuts(value, CHUNK_TEST_CHARS),
+        lambda value: companion_case_cuts(value, budget),
     )
     return chunked, () if chunked is None else _case_positions(text, chunked)
 
@@ -799,6 +812,7 @@ def plan_chunked_review(
     max_calls: int = MAX_REVIEW_CALLS,
     max_chunks: int = MAX_CHUNKS_PER_FILE,
     any_line_end: bool = False,
+    test_chars: int = CHUNK_TEST_CHARS,
 ) -> ChunkedReviewPlan | None:
     """Plan the calls that show every byte of every text, or None.
 
@@ -809,6 +823,7 @@ def plan_chunked_review(
     test cases, and inside a case only when the case is larger than one chunk.
 
     ``any_line_end`` is for the source text (:func:`chunk_source`).
+    ``test_chars`` is the largest companion chunk.
 
     None when a text cannot be split within its chunk size and the chunk
     cap, when a text is not valid UTF-8 text, or when the calls exceed
@@ -820,7 +835,9 @@ def plan_chunked_review(
         rulespec = chunk_yaml(rulespec_text, CHUNK_RULESPEC_CHARS, max_chunks)
         test = None
         if test_text is not None:
-            test, test_positions = chunk_companion_test(test_text, max_chunks)
+            test, test_positions = chunk_companion_test(
+                test_text, max_chunks, test_chars
+            )
         source = (
             None
             if source_text is None

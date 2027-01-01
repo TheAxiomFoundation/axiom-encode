@@ -297,11 +297,17 @@ in ordered chunks, so the reviewer still sees the whole content:
   without these cuts keeps its chunks, calls and prompts.
 - When those cuts give no plan either, a module of at most 56,000 characters is
   shown whole in every call, if each prompt stays within the byte limit below.
-- Any other chunk has at most 24,000 characters. One call shows one module
-  chunk, at most one source chunk and at most one companion chunk, each between two
-  marker lines that carry the SHA-256 of that chunk. The calls together show
-  every module chunk beside every source chunk, and every companion chunk
-  once.
+- Any other chunk has at most 24,000 characters. When a call would be above the
+  byte limit below, the calls are planned again with companion chunks of at most
+  16,000, then 12,000, then 8,000 characters, until every call fits. The text
+  around the unit stays the same in every call. There can be more calls, and a
+  companion chunk can then stand without a source chunk. A test case that is
+  larger than the smaller chunk is cut inside, as described above. A review whose
+  calls fit keeps its calls and prompts.
+- One call shows one module chunk, at most one source chunk and at most one
+  companion chunk, each between two marker lines that carry the SHA-256 of that
+  chunk. The calls together show every module chunk beside every source chunk,
+  and every companion chunk once.
 - A module with several chunks also gets an outline in every call: one line
   for each import, unit, input entry and rule of the whole module (name, kind,
   entity, dtype, period). RuleSpec needs no entry for a fact that the caller
@@ -325,8 +331,9 @@ in ordered chunks, so the reviewer still sees the whole content:
 
 The cost has two caps: at most 8 chunks for one text and at most 12 reviewer
 calls for one unit. Above a cap, with a text that cannot be cut into chunks, or
-with a prompt above 120,000 bytes, the review is incomplete: no reviewer call is
-made. The encode prints `generalist_review=incomplete` and the reason, and the
+with a prompt above 120,000 bytes in every split, the review is incomplete: no
+reviewer call is made. The reason gives the size of the largest call in the best
+split. The encode prints `generalist_review=incomplete` and the reason, and the
 record is `unavailable` (`reviewer_error`). That is no pass and no refusal of
 the candidate. The flag refuses it. An eval suite counts it as an artifact
 without a pass, like a reviewer that could not start. Until December 2026 the reviewer got the

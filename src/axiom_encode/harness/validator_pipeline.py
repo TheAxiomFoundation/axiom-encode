@@ -150,6 +150,8 @@ from axiom_encode.generalist_review_chunks import (
     MAX_PROMPT_BYTES,
     REVIEW_INCOMPLETE,
     SINGLE_CALL_SOURCE_CHARS,
+    SMALLER_TEST_CHARS,
+    ChunkedReviewPlan,
     ReviewSource,
     chunked_prompt_sha256,
     chunked_review_prompts,
@@ -46706,10 +46708,12 @@ Output ONLY valid JSON:
         if (
             review_source is not None
             and review_source.reviewed_entries
-            and len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES
+            and (needed := len(prompt.encode("utf-8"))) > MAX_PROMPT_BYTES
         ):
             return self._incomplete_review_result(
-                f"the call would need more than {MAX_PROMPT_BYTES} bytes", start=start
+                f"the call would need more than {MAX_PROMPT_BYTES} bytes "
+                f"({needed} bytes)",
+                start=start,
             )
         prompt_sha256 = _sha256_text(prompt)
         # The prompt quotes a bounded prefix of each file; record whether the
@@ -46911,9 +46915,14 @@ Output ONLY valid JSON:
     ) -> ValidationResult:
         """Review a candidate that does not fit one call, in ordered chunks.
 
+        When a prompt is above the byte cap, the calls are planned again with
+        smaller parts of the companion test. The first plan in which every
+        prompt fits is used.
+
         No call is made when the candidate has no chunk plan (a cap is
-        exceeded, or a text cannot be split) or when a prompt is above the
-        byte cap: the review is incomplete (:meth:`_incomplete_review_result`).
+        exceeded, or a text cannot be split) or when no plan keeps every prompt
+        within the byte cap: the review is incomplete
+        (:meth:`_incomplete_review_result`), and its reason gives the size.
 
         The calls run in plan order and stop at the first call that does not
         pass. The result passes only when every planned call passed; a call
@@ -46927,6 +46936,7 @@ Output ONLY valid JSON:
             test_content,
             None if review_source is None else review_source.text,
         )
+        any_line_end = False
         plan = plan_chunked_review(*texts)
         if (
             plan is None
@@ -46934,6 +46944,7 @@ Output ONLY valid JSON:
             and review_source.reviewed_entries
         ):
             # The stored text may have line ends that the plan above can't cut at.
+            any_line_end = True
             plan = plan_chunked_review(*texts, any_line_end=True)
         if plan is None:
             return self._incomplete_review_result(
@@ -46941,7 +46952,8 @@ Output ONLY valid JSON:
                 "split into the calls of one review",
                 start=start,
             )
-        try:
+
+        def sized_prompts(plan: ChunkedReviewPlan) -> tuple[tuple[str, ...], int]:
             prompts = chunked_review_prompts(
                 plan,
                 prompt_template=GENERALIST_REVIEWER_PROMPT,
@@ -46949,11 +46961,28 @@ Output ONLY valid JSON:
                 review_context=review_context,
                 oracle_section=oracle_section,
             )
-            if any(
-                len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES for prompt in prompts
-            ):
+            return prompts, max(len(prompt.encode("utf-8")) for prompt in prompts)
+
+        try:
+            prompts, largest = sized_prompts(plan)
+            needed = largest
+            for test_chars in SMALLER_TEST_CHARS:
+                if largest <= MAX_PROMPT_BYTES:
+                    break
+                smaller = plan_chunked_review(
+                    *texts, any_line_end=any_line_end, test_chars=test_chars
+                )
+                if smaller is None:
+                    # A smaller size can still have a plan: it may cut inside a
+                    # test case that this size keeps whole.
+                    continue
+                plan = smaller
+                prompts, largest = sized_prompts(plan)
+                needed = min(needed, largest)
+            if largest > MAX_PROMPT_BYTES:
                 return self._incomplete_review_result(
-                    f"a call would need more than {MAX_PROMPT_BYTES} bytes",
+                    f"a call would need more than {MAX_PROMPT_BYTES} bytes "
+                    f"({needed} bytes in the best split)",
                     start=start,
                 )
         except UnicodeError:
