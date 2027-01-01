@@ -1837,6 +1837,90 @@ def test_another_way_to_install_uv_is_caught(monkeypatch, mutation):
         test_uv_is_installed_in_three_tries()
 
 
+LOCKED_INSTALL = """\
+for limit in 5m 5m 30m; do
+  if timeout --kill-after=10s "$limit" uv sync --locked --python {python} --extra dev; then
+    exit 0
+  fi
+  echo "::warning::The install failed or took longer than $limit."
+done
+exit 1
+"""
+
+
+def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
+    # A clone of axiom-oracles that hangs held one shard for 57 minutes. Exact,
+    # with no other key, so that no step can pass without a finished install.
+    steps = {
+        job_name: step
+        for job_name, job in dict(_workflows())["ci.yml"]["jobs"].items()
+        for step in job.get("steps", [])
+        if "uv sync" in step.get("run", "")
+    }
+    matrix = "${{ matrix.python-version }}"
+    assert steps == {
+        job_name: {
+            "name": "Install locked dependencies",
+            "run": LOCKED_INSTALL.format(python=python),
+        }
+        for job_name, python in {
+            "test": matrix,
+            "real-engine": "3.13",
+            "locked-builds": matrix,
+            "quick-tests": "3.13",
+            "lint": "3.13",
+            "replay-benchmark": "3.13",
+        }.items()
+    }
+
+
+@pytest.mark.skipif(shutil.which("timeout") is None, reason="needs GNU timeout")
+@pytest.mark.parametrize(
+    ("tries", "status", "calls"),
+    [
+        (["exit 0"], 0, 1),
+        (["exit 1", "exit 0"], 0, 2),
+        (["sleep 900", "exit 0"], 0, 2),
+        (["exit 2", "sleep 900", "exit 0"], 0, 3),
+        (["exit 1", "exit 1", "exit 1", "exit 0"], 1, 3),
+        (["sleep 900", "sleep 900", "sleep 900", "exit 0"], 1, 3),
+    ],
+    ids=[
+        "works",
+        "fails-once",
+        "hangs-once",
+        "third-try-works",
+        "fails-three-times",
+        "hangs-three-times",
+    ],
+)
+def test_a_locked_install_that_fails_or_hangs_is_tried_again(
+    tmp_path, tries, status, calls
+):
+    for number, command in enumerate(tries, 1):
+        (tmp_path / f"try-{number}").write_text(command)
+    # A child that hangs, as git does under uv, must end with its parent.
+    (tmp_path / "uv").write_text(
+        f"#!/bin/bash\necho x >> {tmp_path}/calls\n"
+        f"bash {tmp_path}/try-$(wc -l < {tmp_path}/calls | tr -d ' ')\n"
+    )
+    (tmp_path / "uv").chmod(0o755)
+    # A short limit only where the try hangs, so a busy machine changes nothing.
+    limits = ["3s" if command.startswith("sleep") else "5m" for command in tries[:3]]
+    script = LOCKED_INSTALL.format(python="3.13").replace("5m 5m 30m", " ".join(limits))
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        # The pipes close only when every process has ended, hung children too.
+        timeout=300,
+    )
+    assert result.returncode == status, result.stderr
+    assert len((tmp_path / "calls").read_text().split()) == calls
+    assert result.stdout.count("::warning::") == calls - (status == 0)
+
+
 def _environment_jobs():
     for name, workflow in _workflows():
         for job_name, job in workflow["jobs"].items():
