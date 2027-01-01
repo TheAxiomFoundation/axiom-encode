@@ -1,0 +1,1 @@
+A deferral of a U.S. Code unit is accepted when the whole unit gives two or more terms the meaning that one cited section gives them, and the reason names that section. The check read this form for one term only.
