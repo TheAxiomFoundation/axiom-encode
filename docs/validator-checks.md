@@ -278,19 +278,38 @@ their old bytes.
 
 On a validation retry, `encode` checks the selected draft's RuleSpec and
 companion tests separately. The next prompt names each file that cannot serve
-as a base, explains why and asks for that file in full. A replacement request
-does not count as a finding against a repaired file.
+as a base, explains why and asks for that file in full. A file cannot serve as
+a base if YAML cannot read it, if a named item has no name or stands twice, if
+a list has another form, or if `module.interpretations` or
+`module.proof_validation` is malformed.
 
-If the RuleSpec has a YAML error, a duplicate key in an interpretation or
-malformed `module.proof_validation`, the encoder takes the new RuleSpec as
-written. Sending a case under an existing name replaces that whole case.
-Omitted cases stay, even if the answer omits the test file.
-To remove a case, send just its `name` and `repair_remove: true`. If only
-the tests are unusable, send all tests and the encoder restores omitted
-named items from the RuleSpec. When both files are usable, both overlays
-run as before. When neither is usable, the encoder keeps the answer for
-another try and names both files in the refusal. It never recovers pieces
-of a broken file.
+- **Both files usable:** the encoder restores omitted named items and cases in
+  both files.
+- **Only the tests usable:** the encoder takes the new RuleSpec. A case sent
+  under an existing name replaces that whole case. Omitted cases stay, even if
+  the answer omits the test file. To remove a case, send just its `name` and
+  `repair_remove: true`.
+- **Only the RuleSpec usable:** the encoder restores its omitted named items
+  and takes the new test file.
+- **Neither usable:** the encoder takes both new files. An answer without a
+  test file is refused.
+
+New files that replace unusable ones are held to three things:
+
+- A new RuleSpec with rules gets `module.proof_validation.required: true` if it
+  lacks it.
+- New tests keep every case name that can be read in the file they replace, or
+  remove a case with its `name` and `repair_remove: true`. Otherwise the try is
+  refused, and the prior tests stay the base.
+- A new file that cannot serve as a base itself is asked for again. That request
+  counts as a finding. A request for a file that has been replaced does not.
+
+Each such try prints `repair_candidate_replaced:` with the names of the
+replaced files. The encoder never recovers pieces of a file that it cannot
+read.
+
+Signed originals, generation from a repair candidate and reviewed patches need
+both files of their base.
 
 ### What a failed try leaves on this machine
 

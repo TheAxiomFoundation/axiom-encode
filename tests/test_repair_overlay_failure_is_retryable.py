@@ -22,6 +22,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from axiom_encode import cli
 from axiom_encode.harness import evals
 from axiom_encode.harness.evals import (
     EvalArtifactMetrics,
@@ -763,6 +764,9 @@ def _retry(
     return result, model.call_args.args[2].split("=== BEGIN UNTRUSTED REJECTED")[0]
 
 
+_REQUEST = "emit a complete replacement for `{}`"
+
+
 @pytest.mark.parametrize(
     "rules, tests, replace",
     [
@@ -772,31 +776,72 @@ def _retry(
     ],
     ids=["rules", "tests", "both"],
 )
-def test_retry_names_only_unusable_files_before_and_after_failure(
-    tmp_path, rules, tests, replace
+def test_prompt_names_only_unusable_files_and_whole_ones_are_no_finding(
+    tmp_path, capsys, rules, tests, replace
 ):
     result, prompt = _retry(tmp_path, ValidationRetryCandidate(rules, tests))
     assert result.failure_kind == "validation"
-    target = Path(result.output_file)
-    if len(replace) == 2:
-        assert target.read_text() == _REPLACEMENT
-        companion = target.with_suffix(".test.yaml")
-        assert yaml.safe_load(companion.read_text()) == yaml.safe_load(_CHANGED)
-    feedback = "\n".join(result.metrics.ci_issues)
+    assert result.metrics.ci_issues == [_FINDING]
     for name in ("draft.yaml", "draft.test.yaml"):
-        instruction = f"emit a complete replacement for `{name}`"
+        instruction = _REQUEST.format(name)
         assert (instruction in prompt) == (name in replace)
-        assert (instruction in feedback) == (len(replace) == 2)
         if name in replace:
             line = next(line for line in prompt.splitlines() if instruction in line)
             assert "YAML" in line
     assert "unquoted : text" not in prompt
+    replaced = ",".join(sorted(replace, reverse=True))
+    assert f"  repair_candidate_replaced:{replaced}\n" in capsys.readouterr().out
 
 
-def _next_retry_context(tmp_path, candidate, *, prior_attempts=()):
-    from axiom_encode import cli
+def test_two_usable_files_are_not_replaced(tmp_path, capsys):
+    _retry(tmp_path, ValidationRetryCandidate(_RULES, _CASES))
+    assert "repair_candidate_replaced" not in capsys.readouterr().out
 
-    result, _ = _retry(tmp_path, candidate)
+
+@pytest.mark.parametrize("tests", [_BAD_TESTS, None], ids=["unreadable", "absent"])
+def test_an_answer_to_two_unusable_files_needs_companion_tests(tmp_path, tests):
+    base = ValidationRetryCandidate(_BAD_RULES, tests)
+    result, _ = _retry(tmp_path, base, cases=None, passed=True)
+    assert result.failure_kind == "validation"
+    assert result.metrics.ci_issues == [
+        "Because the answer has no companion tests, emit a complete replacement for "
+        "`draft.test.yaml`."
+    ]
+    assert _retry(tmp_path / "whole", base, passed=True)[0].success
+
+
+@pytest.mark.parametrize("prior", [_BAD_TESTS, None], ids=["unreadable", "absent"])
+@pytest.mark.parametrize(
+    "rules, cases, request_again",
+    [
+        (
+            _REPLACEMENT,
+            _CHANGED * 2,
+            "Because the prior file has duplicate item names, emit a complete "
+            "replacement for `draft.test.yaml`.",
+        ),
+        (
+            "format: rulespec/v1\nmodule: {proof_validation: true}\nrules: []\n",
+            _CHANGED,
+            "Because the prior file has a malformed `module.proof_validation`, emit a "
+            "complete replacement for `draft.yaml`.",
+        ),
+    ],
+    ids=["tests", "rules"],
+)
+def test_a_new_file_that_is_unusable_is_asked_for_again(
+    tmp_path, prior, rules, cases, request_again
+):
+    base = ValidationRetryCandidate(_BAD_RULES, prior)
+    result, _ = _retry(tmp_path, base, rules=rules, cases=cases, passed=True)
+    assert result.failure_kind == "validation"
+    assert result.metrics.ci_issues == [request_again]
+
+
+def _next_retry_context(
+    tmp_path, candidate, *, prior_attempts=(), initial_retry_candidate=None, **answer
+):
+    result, _ = _retry(tmp_path, candidate, **answer)
     assert result.failure_kind == "validation"
     issues = result.metrics.ci_issues
     failed = cli._FailedEncodeAttempt(
@@ -810,7 +855,7 @@ def _next_retry_context(tmp_path, candidate, *, prior_attempts=()):
         full_validation_issues=issues,
     )
     return cli._encode_validation_retry_context(
-        [*prior_attempts, failed], initial_retry_candidate=None
+        [*prior_attempts, failed], initial_retry_candidate=initial_retry_candidate
     )
 
 
@@ -828,22 +873,32 @@ def test_next_prompt_does_not_request_repaired_rules(tmp_path):
     assert feedback == ("Generated RuleSpec failed CI validation", _FINDING)
 
 
-def test_next_base_keeps_newer_try_with_usable_files(tmp_path):
-    from axiom_encode import cli
+_BAD_PROOF = "module: {proof_validation: false}\n" + _RULES
 
-    broken = ValidationRetryCandidate(_RULES, _BAD_TESTS)
+
+@pytest.mark.parametrize(
+    "rules, tests, kept",
+    [
+        (_RULES, _BAD_TESTS, [{"name": "kept"}]),
+        (_BAD_PROOF, _BAD_TESTS, []),
+        (_BAD_PROOF, None, []),
+    ],
+    ids=["tests", "both", "rules-without-tests"],
+)
+def test_next_base_keeps_newer_try_with_usable_files(tmp_path, rules, tests, kept):
+    broken = ValidationRetryCandidate(rules, tests)
     older = cli._FailedEncodeAttempt(
         result=None,
         error="Generated RuleSpec failed CI validation",
         candidate=broken,
-        validation_issues=["Invalid test file"],
+        validation_issues=["Invalid draft"],
         validation_issue_count=1,
     )
     feedback, base = _next_retry_context(tmp_path, broken, prior_attempts=[older])
-    assert yaml.safe_load(base.rulespec)["rules"] == [{"name": "kept"}]
+    assert yaml.safe_load(base.rulespec)["rules"] == kept
     assert yaml.safe_load(base.tests) == yaml.safe_load(_CHANGED)
     assert _repair_overlay_candidate_base_issue(base) is None
-    assert _FINDING in feedback
+    assert feedback == ("Generated RuleSpec failed CI validation", _FINDING)
 
 
 @pytest.mark.parametrize(
@@ -857,22 +912,278 @@ def test_retry_checks_module_before_overlay(tmp_path, module, tests):
     result, prompt = _retry(
         tmp_path, ValidationRetryCandidate(rules, tests), passed=True
     )
-    rules_request = "emit a complete replacement for `draft.yaml`"
-    tests_request = "emit a complete replacement for `draft.test.yaml`"
-    assert rules_request in prompt
-    assert (tests_request in prompt) == (tests == _BAD_TESTS)
+    assert _REQUEST.format("draft.yaml") in prompt
+    assert (_REQUEST.format("draft.test.yaml") in prompt) == (tests == _BAD_TESTS)
+    assert "duplicate key" not in prompt
+    assert result.success
     target = Path(result.output_file)
     assert target.read_text() == _REPLACEMENT
     cases = yaml.safe_load(target.with_suffix(".test.yaml").read_text())
-    if tests == _BAD_TESTS:
-        assert result.failure_kind == "validation"
-        refusal = result.metrics.ci_issues[-1]
-        assert rules_request in refusal and tests_request in refusal
-        assert cases == yaml.safe_load(_CHANGED)
-    else:
-        assert result.success
-        assert len(cases) == 5
-        assert cases[0] == yaml.safe_load(_CHANGED)[0]
+    assert len(cases) == (1 if tests == _BAD_TESTS else 5)
+    assert cases[0] == yaml.safe_load(_CHANGED)[0]
+
+
+_BAD_DATE_RULES = "rules: [{name: kept, versions: [{effective_from: 2026-02-30}]}]\n"
+_BAD_DATE_TESTS = "- {name: case0, period: 2026-02-30}\n"
+
+
+@pytest.mark.parametrize(
+    "rules, tests, named",
+    [
+        (_BAD_DATE_RULES, _CASES, "draft.yaml"),
+        (_RULES, _BAD_DATE_TESTS, "draft.test.yaml"),
+    ],
+    ids=["rules", "tests"],
+)
+def test_a_file_with_an_impossible_date_is_replaced(tmp_path, rules, tests, named):
+    base = ValidationRetryCandidate(rules, tests, pipeline_repairs=None)
+    result, prompt = _retry(tmp_path, base)
+    assert (
+        "Because the prior file has an impossible date, time or number, "
+        + _REQUEST.format(named)
+        in prompt
+    )
+    assert result.metrics.ci_issues == [_FINDING]
+    target = Path(result.output_file)
+    assert "2026-02-30" not in target.read_text()
+    assert "2026-02-30" not in target.with_suffix(".test.yaml").read_text()
+    # A later try compares its names with the first base.
+    _, following = _next_retry_context(
+        tmp_path / "next", base, initial_retry_candidate=base
+    )
+    assert _repair_overlay_candidate_base_issue(following) is None
+
+
+@pytest.mark.parametrize("keep_omitted", [False, True])
+def test_a_strict_overlay_refuses_an_impossible_date(tmp_path, keep_omitted):
+    base = ValidationRetryCandidate(
+        _BAD_DATE_RULES, _CASES, context_role="replacement_baseline"
+    )
+    with pytest.raises(evals._PreservedRepairOverlayError, match="day is out of range"):
+        _overlay(tmp_path, base, _CHANGED, keep_omitted=keep_omitted)
+
+
+@pytest.mark.parametrize(
+    "module, refusal",
+    [
+        (
+            "interpretations: [{id: first, id: second}]",
+            "preserved repair overlay has invalid interpretation syntax: "
+            "module.interpretations[0] has duplicate key `id`.",
+        ),
+        (
+            "proof_validation: false",
+            "preserved repair module.proof_validation must be a mapping with a "
+            "Boolean required value",
+        ),
+    ],
+    ids=["duplicate-key", "nonmapping-proof"],
+)
+def test_a_strict_refusal_names_the_place_in_the_module(tmp_path, module, refusal):
+    base = ValidationRetryCandidate(
+        f"module:\n  {module}\n" + _RULES, _CASES, context_role="replacement_baseline"
+    )
+    with pytest.raises(evals._PreservedRepairOverlayError) as error:
+        _overlay(tmp_path, base, _CHANGED)
+    assert str(error.value) == refusal
+
+
+# A file that can be read, but not laid over: case1 stands in it twice.
+_REPEATED_TESTS = _CASES + "- {name: case1, output: {x: 7}}\n"
+_LEAVE_OUT = ("Leave out each case", "omitted named cases", "named companion cases")
+_TEST_FINDING = "[complete-source-unit:tests] a paired case is missing"
+
+
+def _long_form(tests):
+    rows = "".join("  - {a: 1, b: 2}\n" for _ in range(3))
+    tests += f"- name: rows\n  input:\n{rows}"
+    short = evals.write_repeats_as_aliases(tests)
+    assert short is not None
+    return ValidationRetryCandidate(_RULES, tests, prompt_tests=short)
+
+
+@pytest.mark.parametrize("long", [False, True], ids=["short", "long"])
+def test_prompt_asks_for_every_case_when_the_tests_come_whole(tmp_path, long):
+    base = (
+        _long_form(_REPEATED_TESTS)
+        if long
+        else ValidationRetryCandidate(_RULES, _REPEATED_TESTS)
+    )
+    _, prompt = _retry(tmp_path, base, feedback=(_TEST_FINDING,))
+    words = " ".join(prompt.split())
+    assert _REQUEST.format("draft.test.yaml") in words
+    assert "Write every case of `draft.test.yaml` whole" in words
+    assert "Keep every case name of the prior file" in words
+    assert "the companion test file is replaced whole" in words
+    assert ("an anchor and aliases in the same way" in words) == long
+    assert [text for text in _LEAVE_OUT if text in words] == []
+
+
+@pytest.mark.parametrize("long", [False, True], ids=["short", "long"])
+def test_prompt_lets_cases_of_usable_tests_out(tmp_path, long):
+    base = _long_form(_CASES) if long else ValidationRetryCandidate(_RULES, _CASES)
+    _, prompt = _retry(tmp_path, base, feedback=(_TEST_FINDING,))
+    words = " ".join(prompt.split())
+    assert [text in words for text in _LEAVE_OUT] == [long, True, True]
+    assert "Write every case of" not in words
+    _, prompt = _retry(tmp_path / "rules", ValidationRetryCandidate(_BAD_RULES, _CASES))
+    assert "In `draft.test.yaml` you may omit unchanged named cases." in prompt
+
+
+def test_prompt_names_no_removal_when_no_case_name_can_be_read(tmp_path):
+    _, prompt = _retry(tmp_path, ValidationRetryCandidate(_RULES, _BAD_TESTS))
+    assert "Write every case of `draft.test.yaml` whole" in prompt
+    assert "Keep every case name" not in prompt
+
+
+_ALL_CASES = _CASES.replace("x: 2", "x: 20")
+
+
+@pytest.mark.parametrize("rules", [_RULES, _BAD_RULES], ids=["rules", "bad-rules"])
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        (_CHANGED, "leave out 4 of the prior case names"),
+        (None, "leave out 5 of the prior case names"),
+        ("- [\n", "no readable list of cases"),
+        (
+            _ALL_CASES + "- {name: other, repair_remove: true}\n",
+            "must hold only the `name` of a prior case",
+        ),
+        (
+            _ALL_CASES.replace("output: {x: 3}", "repair_remove: yes, more: 1"),
+            "must hold only the `name` of a prior case",
+        ),
+        (
+            _ALL_CASES + "- {name: case3, repair_remove: true}\n",
+            "the case itself must not stand beside it",
+        ),
+    ],
+    ids=[
+        "some",
+        "no-file",
+        "unreadable",
+        "unknown-marker",
+        "wrong-marker",
+        "case-and-marker",
+    ],
+)
+def test_new_tests_are_held_to_the_prior_case_names(
+    tmp_path, capsys, rules, answer, message
+):
+    base = ValidationRetryCandidate(rules, _REPEATED_TESTS)
+    result, _ = _retry(tmp_path, base, cases=answer, passed=True)
+    assert result.failure_kind == "validation"
+    assert message in result.metrics.ci_issues[-1]
+    target = Path(result.output_file)
+    # The prior tests stay the base, so that the next try is held to them too.
+    assert target.with_suffix(".test.yaml").read_text() == _REPEATED_TESTS
+    assert target.read_text() == (_RULES if rules == _RULES else _REPLACEMENT)
+    assert {r["file"] for r in result.pipeline_repairs} <= {"draft.yaml"}
+    assert ("repair_candidate_replaced:draft.yaml\n" in capsys.readouterr().out) == (
+        rules == _BAD_RULES
+    )
+
+
+def test_new_tests_with_every_case_name_are_taken(tmp_path, capsys):
+    base = ValidationRetryCandidate(_RULES, _REPEATED_TESTS)
+    result, _ = _retry(tmp_path, base, cases=_ALL_CASES, passed=True)
+    assert result.success
+    tests = Path(result.output_file).with_suffix(".test.yaml").read_text()
+    assert yaml.safe_load(tests) == yaml.safe_load(_ALL_CASES)
+    assert "  repair_candidate_replaced:draft.test.yaml\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("wrapper", ["", "cases:\n"], ids=["list", "mapping"])
+def test_a_marker_removes_a_case_from_new_tests(tmp_path, capsys, wrapper):
+    answer = wrapper + _ALL_CASES.replace("output: {x: 3}", "repair_remove: true")
+    base = ValidationRetryCandidate(_RULES, _REPEATED_TESTS)
+    result, _ = _retry(tmp_path, base, cases=answer, passed=True)
+    assert result.success
+    tests = yaml.safe_load(
+        Path(result.output_file).with_suffix(".test.yaml").read_text()
+    )
+    cases = tests["cases"] if wrapper else tests
+    assert [case["name"] for case in cases] == ["case0", "case1", "case2", "case4"]
+    assert "removed_test:case3" in capsys.readouterr().out
+    step = result.pipeline_repairs[-1]
+    assert (step["file"], step["repair"], step["count"]) == (
+        "draft.yaml",
+        "retry_candidate_overlay",
+        1,
+    )
+    assert ("draft.test.yaml", "replacement_removed_cases", 1) in [
+        (r["file"], r["repair"], r["count"]) for r in result.pipeline_repairs
+    ]
+
+
+def test_a_marker_in_new_tests_needs_a_prior_case(tmp_path):
+    base = ValidationRetryCandidate(_RULES, _BAD_TESTS)
+    answer = _CASES + "- {name: other, repair_remove: true}\n"
+    result, _ = _retry(tmp_path, base, cases=answer, passed=True)
+    assert result.failure_kind == "validation"
+    assert "must hold only the `name`" in result.metrics.ci_issues[-1]
+    tests = Path(result.output_file).with_suffix(".test.yaml").read_text()
+    assert tests != _BAD_TESTS
+
+
+_NEW_RULES = "format: rulespec/v1\nmodule: {{summary: s{}}}\nrules: [{{name: new}}]\n"
+
+
+@pytest.mark.parametrize(
+    "proof", ["", ", proof_validation: {}", ", proof_validation: {required: false}"]
+)
+def test_new_rules_get_the_proof_requirement(tmp_path, capsys, proof):
+    base = ValidationRetryCandidate(_BAD_RULES, _CASES)
+    rules = _NEW_RULES.format(proof)
+    result, prompt = _retry(tmp_path, base, rules=rules, passed=True)
+    assert "`module.proof_validation.required: true`" in prompt
+    assert result.success
+    content = Path(result.output_file).read_text()
+    assert yaml.safe_load(content) == {
+        "format": "rulespec/v1",
+        "module": {"summary": "s", "proof_validation": {"required": True}},
+        "rules": [{"name": "new"}],
+    }
+    assert "module:proof_validation.required" in capsys.readouterr().out
+    (step,) = [
+        r
+        for r in result.pipeline_repairs
+        if r["repair"] == "replacement_proof_requirement"
+    ]
+    assert step["file"] == "draft.yaml"
+    assert step["after_sha256"] == hashlib.sha256(content.encode()).hexdigest()
+
+
+def test_new_rules_keep_the_proof_requirement_after_a_bad_test_edit(tmp_path):
+    base = ValidationRetryCandidate(_BAD_RULES, _CASES)
+    rules = _NEW_RULES.format("")
+    _, following = _next_retry_context(tmp_path, base, rules=rules, cases=_CHANGED * 2)
+    module = yaml.safe_load(following.rulespec)["module"]
+    assert module["proof_validation"] == {"required": True}
+    assert following.tests == _CASES
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        _NEW_RULES.format(", proof_validation: {required: true}"),
+        _REPLACEMENT,
+    ],
+    ids=["has-it", "no-rules"],
+)
+def test_new_rules_that_need_no_proof_requirement_stay_as_sent(tmp_path, rules):
+    base = ValidationRetryCandidate(_BAD_RULES, _CASES)
+    result, _ = _retry(tmp_path, base, rules=rules, passed=True)
+    assert Path(result.output_file).read_text() == rules
+
+
+def test_usable_rules_get_no_new_proof_requirement(tmp_path):
+    base = ValidationRetryCandidate(_RULES, _REPEATED_TESTS)
+    rules = _NEW_RULES.format("")
+    result, _ = _retry(tmp_path, base, rules=rules, cases=_ALL_CASES, passed=True)
+    module = yaml.safe_load(Path(result.output_file).read_text())["module"]
+    assert "proof_validation" not in module
 
 
 def test_retry_replacement_can_pass_with_all_five_cases(tmp_path):
@@ -958,7 +1269,9 @@ def test_retry_carries_earlier_repairs_of_restored_rules(tmp_path):
 
 
 def test_generation_retry_restores_whole_original_on_bad_base(tmp_path):
-    original = ValidationRetryCandidate(_RULES, _CASES, context_role="passing")
+    original = ValidationRetryCandidate(
+        "format: rulespec/v1\n" + _RULES, _CASES, context_role="passing"
+    )
     rejected = ValidationRetryCandidate(_ANSWER, _BAD_TESTS)
     result, prompt = _retry(
         tmp_path, rejected, generate_from_candidate=original, passed=True
