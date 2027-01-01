@@ -225,6 +225,7 @@ from axiom_encode.statute import (
 from axiom_encode.yaml_serialization import safe_dump_yaml
 
 from .companion_period_start import period_before_start, starts_after
+from .compared_limit import deadlines
 from .declared_inputs import find_declared_input_issues
 from .dependency_stubs import (
     UnsafeRulespecContextPath,
@@ -29259,7 +29260,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
     }:
         return []
 
-    modifier_parameters: list[str] = []
+    modifier_texts: dict[str, list[str]] = {}
     rules = payload.get("rules")
     if not isinstance(rules, list):
         return []
@@ -29271,16 +29272,14 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
         name = str(rule.get("name") or "").strip()
         if not name:
             continue
-        source_context = "\n".join(
-            [
-                *_source_field_texts(rule.get("source")),
-                *_rule_proof_source_texts(rule),
-            ]
-        )
-        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search(source_context):
-            modifier_parameters.append(name)
+        source_texts = [
+            *_source_field_texts(rule.get("source")),
+            *_rule_proof_source_texts(rule),
+        ]
+        if _MODIFIER_PARAMETER_SOURCE_PATTERN.search("\n".join(source_texts)):
+            modifier_texts.setdefault(name, []).extend(source_texts)
 
-    if not modifier_parameters:
+    if not modifier_texts:
         return []
 
     deferred_source_value_symbols = _deferred_output_source_value_symbols(payload)
@@ -29303,7 +29302,11 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
 
     issues: list[str] = []
     if not numeric_derived_formulas:
-        for parameter_name in sorted(set(modifier_parameters)):
+        # A time limit that a yes/no rule compares needs no numeric result.
+        deadline_names = deadlines(
+            modifier_texts, [rule for rule in rules if isinstance(rule, dict)]
+        )
+        for parameter_name in sorted(set(modifier_texts) - deadline_names):
             if parameter_name in deferred_source_value_symbols:
                 continue
             issues.append(
@@ -29318,7 +29321,7 @@ def find_unused_modifier_parameter_issues(content: str) -> list[str]:
             )
         return issues
 
-    for parameter_name in sorted(set(modifier_parameters)):
+    for parameter_name in sorted(modifier_texts):
         if any(
             parameter_name in _formula_local_identifiers(formula)
             for formula in numeric_derived_formulas.values()

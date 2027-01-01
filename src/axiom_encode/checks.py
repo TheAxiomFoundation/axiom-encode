@@ -114,6 +114,7 @@ CHECK_MODULES: tuple[str, ...] = (
     "axiom_encode.harness.declared_inputs",
     "axiom_encode.harness.list_lead_in_join",
     "axiom_encode.harness.rate_as_amount",
+    "axiom_encode.harness.old_amount_check",
     "axiom_encode.harness.non_computational",
     "axiom_encode.harness.input_descriptions",
     "axiom_encode.harness.requirement_marks",
