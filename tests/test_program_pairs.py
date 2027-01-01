@@ -23,6 +23,7 @@ class Pairs(Program):
         self.file("old", _usd("old_amount", "asked"))
         self.file("old/a", _usd("new_amount", "asked"))
         self.file("old/b", _usd("next_amount", "asked"))
+        self.file("old/c", _usd("last_amount", "asked"))
         # Who reads the free amount loads the whole file, and the old one with it.
         other = [_usd("other_amount", "old_amount"), _usd("free_amount", "asked")]
         self.file("other", *other, imports=["old#old_amount"])
@@ -67,6 +68,12 @@ def test_an_old_file_and_a_new_one_are_refused_together(program: Pairs, old) -> 
     program.read(old, OF_A)
     why = f"{OLD}: {NEW} replaces a part of it, and the program loads both"
     assert program.pairs() == [why]
+
+
+def test_each_new_file_of_an_entry_counts(program: Pairs) -> None:
+    program.read(OF_OLD, "old/c#last_amount")
+    [why] = program.pairs()
+    assert f"{STATE}/old/c.yaml replaces a part of it" in why
 
 
 @pytest.mark.parametrize("names", [(OF_OLD, OF_B), (OF_A, OF_B)])
