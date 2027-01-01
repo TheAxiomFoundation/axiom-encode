@@ -2370,21 +2370,28 @@ It does not ask for the shape of `weeks × rate ÷ weeks` inside
 `weeks × rate ÷ weeks in the year`.
 
 When neither comparison nor the symbolic arithmetic reader finds a formula,
-the check looks for one division after “the formula is—”, “using the formula—”
-or “the following formula:”. A heading and subsection number can precede
-the sentence. A full stop or definitions of the formula’s own items can follow
-it. A second calculation, a condition or words such as “less” or “plus”
-prevent this reading. The complete introduction in Income Tax Act section
-MB 2 identifies the period to annualise, so its “If … less or more than a
-year” belongs to the introduction.
+the check looks for a formula with one or more “÷” signs in every marked
+`nz/` row. It must be the only calculation in its clause and follow a sentence
+such as “The formula is—”, “using the formula—” or “the following formula:”.
+A heading and subsection number can precede the sentence. A full stop or
+definitions of the formula’s own items can follow the formula. A condition
+or words such as “less” or “plus” prevent this reading. In Income Tax Act
+section MB 2, “If … less or more than a year” identifies the period to
+annualise and belongs to the introduction.
 
-The check separates the outer product into numerator and denominator factors,
-looking through `max`, `min` and `round` and ignoring factors of 1.
-The divisor counts must agree, and a factor identified on just one side of
-the printed division cannot appear on the other side in the rule.
-For `prescribed amount × days ÷ 365`, the divisor must be 365 or a name
-bound to 365. The rule can calculate the prescribed amount by subtraction,
-multiply by a further share and put the factors in any order.
+The check separates numerator and denominator factors, ignores factors of 1
+and cancels equal factors in pairs. It looks through `round`, `floor`, `ceil`
+and a `max` or `min` with one identifiable product. A divisor of 100 in the
+rule represents a percentage unless the formula prints 100 as a divisor.
+The remaining divisor counts must agree, including each printed number
+below the line. A rule can use a name bound to that number.
+
+For a sum or difference, the check compares the terms that contain a
+printed factor. At least one must match and none may put a printed number
+or item on the wrong side of the division. For example, a rule can reduce
+`prescribed amount × days ÷ 365` by subtracting a share of that product,
+as in section MG 2(5). A difference inside a factor stays together. If the
+check cannot identify a term to compare, it leaves the calculation alone.
 
 **Family scheme.** For a rule about a person, the Income Tax Act name
 “family scheme” alone gives no evidence that the rule applies to a family.

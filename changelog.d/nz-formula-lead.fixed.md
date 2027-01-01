@@ -1,1 +1,1 @@
-Check the divisors of a single printed “÷” formula after an introductory sentence in a New Zealand row with publisher marks. Allow calculated operands, extra multipliers and reordered factors.
+In every marked `nz/` row, the formula check compares divisors when a formula follows an introductory sentence, stands alone in its clause and contains one or more “÷” signs. It cancels equal factors, accounts for percentages and rounding, and checks sums and differences term by term. A printed number or item must stay on its side of the division.

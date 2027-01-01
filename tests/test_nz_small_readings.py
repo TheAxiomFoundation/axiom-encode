@@ -531,13 +531,13 @@ def test_partial_expression_does_not_supply_a_division_shape(text):
 LC_CREDIT = (
     "Amount of credit 2 For the credit period, the person has a tax credit equal "
     "to the positive amount calculated using the formula— "
-    "(person's credit − full year abatement) × credit period in months ÷ 12."
+    "(person's credit − full year abatement) × credit period months ÷ 12."
 )
 MB_ADJUSTMENT = (
     "Calculation of adjustment 1 If a person’s income is calculated for a period "
     "that is less or more than a year, their family scheme income must be adjusted "
-    "by an amount calculated using the following formula: "
-    "family scheme income × 365 ÷ days."
+    "by an amount calculated using the formula— "
+    "person's family scheme income × 365 ÷ days."
 )
 MD_CREDIT = "Formula 2 The formula is— prescribed amount × days ÷ 365."
 MD_ABATEMENT = "Formula 2 The formula is— full-year abatement × days ÷ 365."
@@ -703,6 +703,111 @@ def test_division_keeps_named_divisor_below_and_multiplier_above():
 
 
 @pytest.mark.parametrize(
+    "text,rule",
+    [
+        pytest.param(
+            MG_CREDIT, "amount * days / 365 * percent / 100", id="mg-2-percent"
+        ),
+        pytest.param(
+            MD_CREDIT, "amount * days / 365 * percent / 100", id="md-3-percent"
+        ),
+        pytest.param(
+            MG_CREDIT,
+            "amount * days / 365 * (days - other_days) / days",
+            id="mg-2-days",
+        ),
+        pytest.param(
+            MG_CREDIT,
+            "amount * days / 365 - amount * days / 365 * share",
+            id="mg-2-share",
+        ),
+        pytest.param(
+            ME_CREDIT, "prescribed * weeks / 52 - income * weeks / 52", id="me-1"
+        ),
+        *[
+            pytest.param(
+                MD_ABATEMENT,
+                f"{operation}(abatement * days / 365 * 100) / 100",
+                id=f"md-13-{operation}",
+            )
+            for operation in ("floor", "round", "ceil")
+        ],
+    ],
+)
+@pytest.mark.parametrize("expected", [True, False], ids=["right", "wrong"])
+def test_division_with_share_or_rounding(text, rule, expected):
+    if not expected:
+        # In a difference leave the first term right and turn only the last.
+        divisor = "52" if text == ME_CREDIT else "365"
+        before, sign, after = rule.rpartition(f"/ {divisor}")
+        assert sign
+        rule = f"{before}* {divisor}{after}"
+    assert division_matches(text, rule) is expected
+
+
+def test_division_cancels_only_matching_factors_once():
+    assert division_matches(MG_CREDIT, "amount * days / 365 * part / days")
+    assert not division_matches(MG_CREDIT, "amount * days / 365 * part / days / days")
+    assert not division_matches(MG_CREDIT, "amount * days / 365 * part / other_days")
+    assert not division_matches(MG_CREDIT, "(a - b) * days / 365 / (c - d)")
+    text = "The formula is— amount × days ÷ days ÷ 365."
+    assert division_matches(text, "amount / 365")
+    assert not division_matches(text, "amount * 365")
+    text = "The formula is— amount × days ÷ days."
+    assert division_matches(text, "amount")
+    assert not division_matches(text, "rate / amount")
+
+
+def test_division_counts_a_printed_hundred():
+    text = "The formula is— prescribed amount × rate ÷ 100."
+    assert division_matches(text, "amount * rate / 100")
+    assert not division_matches(text, "amount * rate")
+    assert not division_matches(text, "amount * rate / 100 / 100")
+    assert not division_matches(text, "amount * 100 / rate")
+    assert division_matches(text, "floor(amount * rate / 100 * 100) / 100")
+    assert not division_matches(text, "floor(amount * rate * 100) / 100")
+    assert not division_matches(
+        "The formula is— amount × 100 ÷ days.", "amount / days / 100"
+    )
+
+
+def test_division_checks_every_relevant_term():
+    assert division_matches(MG_CREDIT, "amount * days / 365 + bonus - expense / 12")
+    assert division_matches(MG_CREDIT, "days * rate + amount * days / 365")
+    assert not division_matches(MG_CREDIT, "days * rate + bonus / 3650")
+    assert not division_matches(MG_CREDIT, "amount * days / 365 + rate / days")
+    assert not division_matches(MG_CREDIT, "rate * 365 + amount * days / 365")
+    assert not division_matches(MB_ADJUSTMENT, "income * 365 / days - days * rate")
+    assert not division_matches(MB_ADJUSTMENT, "income * 365 + bonus / 12")
+    assert not division_matches(
+        ME_CREDIT, "prescribed * weeks / year - income * weeks * year", {"year": 52}
+    )
+
+
+def test_division_does_not_guess_between_products():
+    assert division_matches(MG_CREDIT, "max(amount * 365 / days, rate * days / 52)")
+    assert division_matches(MG_CREDIT, "adjust(amount * 365 / days)")
+    assert division_matches(MG_CREDIT, "amount * 365 / days if flag else rate / 52")
+    assert division_matches(MG_CREDIT, "first / 12 + second / 52")
+
+
+def test_division_needs_the_printed_credit_period_name():
+    assert not division_matches(LC_CREDIT, "credit * 12 / credit_period_months")
+    other = LC_CREDIT.replace("period months", "period in months")
+    assert sc._nz_division_after_sentence(other) is None
+
+
+def test_ee_21_form_reads_both_divisions():
+    # Schematic item names for two divisions in the same product.
+    text = "The formula is— value × rate ÷ 100 × months ÷ 12."
+    assert division_matches(text, "value * rate * months / (100 * 12)")
+    assert not division_matches(text, "value * rate * months / 12")
+    assert not division_matches(text, "value * rate * months / 100")
+    assert not division_matches(text, "value * rate * 100 * months / 12")
+    assert not division_matches(text, "value * rate / 100 * months * 12")
+
+
+@pytest.mark.parametrize(
     "rule",
     [
         "(amount - (eldest + others)) * days / 365",
@@ -713,6 +818,8 @@ def test_division_keeps_named_divisor_below_and_multiplier_above():
         "max(0, amount * days / year) * share",
         "min(amount * days / year, limit)",
         "round(amount / year * days, 2)",
+        "floor(amount / year * days)",
+        "ceil(amount / year * days)",
         "1 * amount / (year / days) / unit",
     ],
 )
@@ -734,6 +841,8 @@ def test_division_keeps_outer_factors(rule):
         "max(0, amount * year / days) * share",
         "min(limit, amount * year / days)",
         "round(amount * year / days, 2)",
+        "floor(amount * year / days)",
+        "ceil(amount * year / days)",
     ],
 )
 def test_division_requires_just_the_printed_divisor(rule):
