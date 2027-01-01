@@ -251,6 +251,14 @@ def test_without_the_right_one_it_stays(rules: Rules) -> None:
     assert found == _pairs(ONE_FOR_ALL | {LIMITED: written})
 
 
+def test_a_record_that_is_moved_names_the_shared_delegation(rules: Rules) -> None:
+    """It named a State's record until then. No record is for its allowance alone."""
+    rules.federal(ALL_OF_THEM)
+    rules.file("us-nc/regulations/fns/standards", _delegates("limited", LIMITED))
+    written = "us-nc:regulations/fns/standards#limited"
+    assert rules.repaired(_sets("limited", written, TOTAL)) == _pairs(ONE_FOR_ALL)
+
+
 def test_a_record_for_the_total_stays_if_no_record_is_right(rules: Rules) -> None:
     rules.federal({})
     written = f"{FEDERAL}#{SHARED}"
