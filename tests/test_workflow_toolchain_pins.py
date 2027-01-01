@@ -1843,26 +1843,38 @@ for limit in 5m 5m 30m; do
     exit 0
   fi
   echo "::warning::The install failed or took longer than $limit."
+  rm -rf .venv
 done
 exit 1
 """
 
 
+def _locked_installs() -> dict[str, list[dict]]:
+    return {
+        job_name: steps
+        for job_name, job in dict(_workflows())["ci.yml"]["jobs"].items()
+        if (
+            steps := [
+                step
+                for step in job.get("steps", [])
+                if "uv sync" in step.get("run", "")
+            ]
+        )
+    }
+
+
 def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
     # A clone of axiom-oracles that hangs held one shard for 57 minutes. Exact,
-    # with no other key, so that no step can pass without a finished install.
-    steps = {
-        job_name: step
-        for job_name, job in dict(_workflows())["ci.yml"]["jobs"].items()
-        for step in job.get("steps", [])
-        if "uv sync" in step.get("run", "")
-    }
+    # with no other key and no second install, so that no step can pass without
+    # a finished one.
     matrix = "${{ matrix.python-version }}"
-    assert steps == {
-        job_name: {
-            "name": "Install locked dependencies",
-            "run": LOCKED_INSTALL.format(python=python),
-        }
+    assert _locked_installs() == {
+        job_name: [
+            {
+                "name": "Install locked dependencies",
+                "run": LOCKED_INSTALL.format(python=python),
+            }
+        ]
         for job_name, python in {
             "test": matrix,
             "real-engine": "3.13",
@@ -1874,51 +1886,69 @@ def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
     }
 
 
+def test_a_job_that_installs_leaves_time_for_the_third_try():
+    # Two tries of five minutes, then a third that works, and the job's own work.
+    jobs = dict(_workflows())["ci.yml"]["jobs"]
+    for job_name in _locked_installs():
+        assert jobs[job_name].get("timeout-minutes", 360) >= 30, job_name
+
+
+HANGS = "sleep 900"
+# Ends only with the KILL that follows an ignored TERM.
+IGNORES_TERM = "trap '' TERM; while true; do sleep 1; done"
+
+
 @pytest.mark.skipif(shutil.which("timeout") is None, reason="needs GNU timeout")
 @pytest.mark.parametrize(
-    ("tries", "status", "calls"),
+    ("tries", "status"),
     [
-        (["exit 0"], 0, 1),
-        (["exit 1", "exit 0"], 0, 2),
-        (["sleep 900", "exit 0"], 0, 2),
-        (["exit 2", "sleep 900", "exit 0"], 0, 3),
-        (["exit 1", "exit 1", "exit 1", "exit 0"], 1, 3),
-        (["sleep 900", "sleep 900", "sleep 900", "exit 0"], 1, 3),
+        (["exit 0"], 0),
+        (["exit 1", "exit 0"], 0),
+        ([HANGS, "exit 0"], 0),
+        ([IGNORES_TERM, "exit 0"], 0),
+        (["exit 2", HANGS, "exit 0"], 0),
+        (["exit 1", "exit 1", "exit 1"], 1),
+        ([HANGS, HANGS, HANGS], 1),
     ],
     ids=[
         "works",
         "fails-once",
         "hangs-once",
+        "hangs-and-ignores-term",
         "third-try-works",
         "fails-three-times",
         "hangs-three-times",
     ],
 )
-def test_a_locked_install_that_fails_or_hangs_is_tried_again(
-    tmp_path, tries, status, calls
-):
-    for number, command in enumerate(tries, 1):
-        (tmp_path / f"try-{number}").write_text(command)
-    # A child that hangs, as git does under uv, must end with its parent.
-    (tmp_path / "uv").write_text(
-        f"#!/bin/bash\necho x >> {tmp_path}/calls\n"
-        f"bash {tmp_path}/try-$(wc -l < {tmp_path}/calls | tr -d ' ')\n"
-    )
+def test_a_locked_install_that_fails_or_hangs_is_tried_again(tmp_path, tries, status):
+    # Each try knows itself by its limit, and only one that hangs has a short
+    # one. So a busy machine can't change what a try does.
+    limits = [
+        f"{3 if command in (HANGS, IGNORES_TERM) else 300}.{number}s"
+        for number, command in enumerate((tries + ["exit 9"] * 2)[:3], 1)
+    ]
+    for limit, command in zip(limits, tries):
+        # A try that finds an earlier one's .venv ends the test as red.
+        (tmp_path / f"try-{limit}").write_text(
+            f"[ ! -e .venv ] || {{ echo LEFTOVER; exit 9; }}\nmkdir .venv\n{command}\n"
+        )
+    (tmp_path / "uv").write_text(f'#!/bin/bash\nexec bash "{tmp_path}/try-$limit"\n')
     (tmp_path / "uv").chmod(0o755)
-    # A short limit only where the try hangs, so a busy machine changes nothing.
-    limits = ["3s" if command.startswith("sleep") else "5m" for command in tries[:3]]
-    script = LOCKED_INSTALL.format(python="3.13").replace("5m 5m 30m", " ".join(limits))
+    script = LOCKED_INSTALL.format(python="3.13")
+    script = script.replace("5m 5m 30m", " ".join(limits)).replace("=10s", "=1s")
     result = subprocess.run(
-        ["bash", "-e", "-c", script],
+        ["bash", "-e", "-c", f"export limit\n{script}"],
+        cwd=tmp_path,
         env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
         capture_output=True,
         text=True,
-        # The pipes close only when every process has ended, hung children too.
         timeout=300,
     )
     assert result.returncode == status, result.stderr
-    assert len((tmp_path / "calls").read_text().split()) == calls
-    assert result.stdout.count("::warning::") == calls - (status == 0)
+    assert result.stdout.count("::warning::") == len(tries) - (status == 0)
+    assert "LEFTOVER" not in result.stdout
+    # A failed install leaves nothing, a finished one its .venv.
+    assert (tmp_path / ".venv").exists() == (status == 0)
 
 
 def _environment_jobs():

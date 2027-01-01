@@ -161,7 +161,8 @@ jobs:
       # does, so tests never pass on a floated dependency. uv clones axiom-oracles
       # when its cache is empty, and one such clone hung for 57 minutes (job
       # 161991045950), so each try has a limit. The slowest of 534 installs on
-      # 31 December 2026 took 141 seconds.
+      # 31 December 2026 took 141 seconds. A new try never builds on a .venv that
+      # an ended one left half made.
       - name: Install locked dependencies
         run: |
           for limit in 5m 5m 30m; do
@@ -169,6 +170,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
@@ -353,6 +355,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
@@ -523,6 +526,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
@@ -600,6 +604,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
@@ -688,6 +693,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
@@ -730,7 +736,8 @@ jobs:
   replay-benchmark:
     name: replay benchmark
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Room for two installs that are cut off after five minutes and a slow third.
+    timeout-minutes: 30
     concurrency:
       group: ${{ github.workflow }}-replay-benchmark-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -780,6 +787,7 @@ jobs:
               exit 0
             fi
             echo "::warning::The install failed or took longer than $limit."
+            rm -rf .venv
           done
           exit 1
 
