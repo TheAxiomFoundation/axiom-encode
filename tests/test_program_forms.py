@@ -11,9 +11,10 @@ import yaml
 from axiom_encode import program_assemble as pa
 from axiom_encode import program_build
 from axiom_encode import program_forms as forms
+from axiom_encode.harness import engine_read_keys
 from axiom_encode.program_compiled import CompileError
 from tests.program_stand_in import TOOLS, without_the_tools  # noqa: F401
-from tests.test_program_assemble import _rule
+from tests.test_program_assemble import _rule, write_facts
 from tests.test_program_assemble_check import COMMIT
 from tests.test_program_assemble_joins import (
     MANUAL,
@@ -21,6 +22,7 @@ from tests.test_program_assemble_joins import (
     Program,
     _since,
     _usd,
+    _yes,
 )
 
 ROOT = f"{MANUAL}/root"
@@ -100,6 +102,69 @@ def test_what_stands_on_the_list_is_no_reason(program: Program) -> None:
     listed |= {("versions", key) for key in forms.VERSION}
     assert _stated(FILE) == listed
 
+    # A key without an effect may stand in a rule of each kind.
+    assert {rule["kind"] for rule in FILE} == {*forms.RULES}
+    more = {"description": "What it is.", "visibility": "public"}
+    assert {*more} == forms.WITHOUT_EFFECT
+    program.file("root", *(rule | more for rule in FILE))
+    assert program.reasons() == []
+
+
+#: The keys that the engine reads in a rule of any kind and that no rule may have here.
+REFUSED = frozenset(
+    "arity default derived_relation effective_from effective_to formula from label "
+    "rounding source_url sources status to".split()
+)
+#: Those that one kind has and another may not. With an entity, the engine takes a
+#: parameter for a rule about that one.
+REFUSED_FOR = {
+    "parameter": {"entity", "data_relation", "source_relation", "verification"},
+    "derived": {"indexed_by", "data_relation", "source_relation", "verification"},
+}
+
+
+def test_each_key_of_the_engine_is_followed_or_without_effect_or_refused(
+    program: Program,
+) -> None:
+    read = engine_read_keys.engine_read_keys()
+    followed = frozenset().union(*forms.RULES.values())
+    assert not followed & forms.WITHOUT_EFFECT
+    known = read["rule"] | engine_read_keys.ENCODER_RULE_KEYS
+    # A new key of the engine belongs on one of the two lists, or here.
+    assert known - followed - forms.WITHOUT_EFFECT == REFUSED | {"proof"}
+    assert read["version"] - forms.VERSION == {"from", "to"}
+    for kind, more in REFUSED_FOR.items():
+        assert (read["rule"] & followed) - forms.RULES[kind] == more
+        rule = _usd("odd", "1") if kind == "derived" else _table()
+        for key in sorted(REFUSED | {"proof"} | more):
+            value = {} if key == "data_relation" else "Household"
+            program.file("root", _usd("out", "asked"), {**rule, key: value})
+            refused = f"form {MANUAL}/root#{rule['name']}: the key {key}"
+            assert any(why.startswith(refused) for why in program.reasons()), key
+
+
+SAME = _says("restates", f"{MANUAL}/other#cap", value=f"{MANUAL}/root#cap")
+
+
+def test_a_page_may_say_which_of_its_parameters_says_the_same(program: Program) -> None:
+    program.file("root", _usd("out", "asked"), _table(), SAME)
+    assert program.reasons() == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [f"{MANUAL}/other#cap", f"{MANUAL}/root#gone", f"{MANUAL}/root#out", "cap", 5, []],
+)
+def test_such_a_value_names_a_parameter_of_its_own_file(
+    program: Program, value: object
+) -> None:
+    program.file("other", _table())
+    said = _says("restates", f"{MANUAL}/other#cap", value=value)
+    program.file("root", _usd("out", "asked"), _table(), said)
+    form = "a source_relation.value that names no parameter of this file"
+    refused = f"form {MANUAL}/root#says: {form}"
+    assert any(why.startswith(refused) for why in program.reasons())
+
 
 def _version(**change) -> dict:
     rule = _usd("odd", "1")
@@ -147,7 +212,8 @@ def _two_bodies() -> dict:
         ({"name": "odd", "kind": "source_relation"}, "no source_relation"),
         ({**_table(), "versions": _usd("odd", "1")["versions"]}, INDEX),
         (_says("cites"), "a source_relation of the type cites"),
-        (_says("restates", value="x"), "the key source_relation.value"),
+        (_says("delegates", value="x"), "the key source_relation.value"),
+        (_says("restates", basis={}), "the key source_relation.basis"),
         (
             {**_usd("odd", "1"), "entity": ["Household"]},
             "a value of entity that isn't text",
@@ -391,6 +457,21 @@ def test_a_file_is_not_read_with_these_words(
             for word in ("true", "5", "0.5")
         ),
         ("dtype: Money", "dtype: [Money]", "a value of dtype that isn't text"),
+        (
+            "dtype: Money",
+            "dtype: Money, description: 5",
+            "a value of description that isn't text; write it in quotes",
+        ),
+        (
+            "dtype: Money",
+            "dtype: Money, visibility: false",
+            "a value of visibility that isn't text; write it in quotes",
+        ),
+        (
+            "dtype: Money",
+            "dtype: Money, description: ",
+            "a value of description that isn't text",
+        ),
         ("entity: Household", "entity: 5", "a value of entity that isn't text"),
     ],
 )
@@ -611,15 +692,21 @@ def test_a_refused_program_is_not_written(program: Program, tmp_path: Path) -> N
 LAW = f"{MANUAL}/law#allowance"
 
 
-def _sets(value: str, target: str = LAW, name: str = "says") -> dict:
-    basis = {"delegation": f"{MANUAL}/law#gives"}
+def _sets(
+    value: str, target: str = LAW, name: str = "says", record: str = "law#gives"
+) -> dict:
+    basis = {"delegation": f"{MANUAL}/{record}"}
     return {**_says("sets", target, value=value, basis=basis), "name": name}
+
+
+GIVES = _says("delegates", LAW) | {"name": "gives"}
 
 
 def _state(program: Program, *rules: dict) -> None:
     """A law that says 0, and the State's page that sets its amount."""
 
-    program.file("law", _usd("allowance", "0"), _usd("out", "allowance + 1"))
+    law = _usd("allowance", "0"), _usd("out", "allowance + 1")
+    program.file("law", GIVES, *law)
     program.file("page", *rules, imports=("law",))
     program.map(roots=("law", "page"))
 
@@ -658,7 +745,7 @@ def test_the_pages_rule_counts_the_list_of_its_own_file(program: Program) -> Non
     pay = _usd("amount", "sum(member_of_home.counted_pay)")
     _state(program, RELATION, _sets(f"{MANUAL}/page#amount"), pay)
     law = _usd("allowance", "0"), _usd("out", "allowance + len(member_of_home)")
-    program.file("law", RELATION, *law)
+    program.file("law", RELATION, GIVES, *law)
     assert program.reasons() == []
 
 
@@ -715,7 +802,8 @@ def test_an_older_amount_of_the_page_never_comes_back(program: Program) -> None:
         (
             [
                 _sets(f"{MANUAL}/page#a"),
-                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_"),
+                _sets(f"{MANUAL}/page#b", f"{MANUAL}/page#a", "b_", "page#gives"),
+                _says("delegates", f"{MANUAL}/page#a") | {"name": "gives"},
             ],
             "which is set itself",
         ),
@@ -744,3 +832,121 @@ def test_no_other_set_is_carried_out(
     _state(program, *rules, *amounts)
     refused = [reason for reason in program.reasons() if reason.startswith("set ")]
     assert len(refused) == 1 and why in refused[0]
+
+
+@pytest.mark.parametrize(
+    ("record", "law", "why"),
+    [
+        (None, [], "names no source_relation.basis.delegation that leaves it"),
+        (f"{MANUAL}/gone#gives", [], "gone#gives, which no loaded file has"),
+        (f"{MANUAL}/law#nothing", [], "law#nothing, which no loaded file has"),
+        (f"{MANUAL}/law#out", [], "law#out, which isn't a source_relation of the type"),
+        (
+            f"{MANUAL}/law#other",
+            [_says("restates", LAW) | {"name": "other"}],
+            "law#other, which isn't a source_relation of the type delegates",
+        ),
+        (
+            f"{MANUAL}/law#other",
+            [_says("delegates", f"{MANUAL}/law#out") | {"name": "other"}],
+            f"law#other, which is about {MANUAL}/law#out: encode the page again for a",
+        ),
+    ],
+)
+def test_a_page_sets_only_what_the_law_leaves_to_it(
+    program: Program, record: str | None, law: list[dict], why: str
+) -> None:
+    said = _sets(f"{MANUAL}/page#amount")
+    said["source_relation"]["basis"] = {"delegation": record} if record else {}
+    _state(program, said, _usd("amount", "5"))
+    rules = _usd("allowance", "0"), _usd("out", "allowance + 1")
+    program.file("law", GIVES, *law, *rules)
+    [refused] = [one for one in program.reasons() if one.startswith("set ")]
+    assert refused.startswith(f"set {LAW}: {MANUAL}/page#says sets it, and ")
+    assert why in refused
+    # The place is open for that reason, and not because no page sets it.
+    rules = _usd("allowance", "amount_of_the_state"), _usd("out", "allowance + 1")
+    program.file("law", GIVES, *law, *rules)
+    [refused] = [one for one in program.reasons() if one.startswith("open ")]
+    assert refused.endswith(
+        f"to a page that sets it, and {MANUAL}/page#says is refused"
+    )
+
+
+def test_an_open_place_of_the_law_names_the_page_that_sets_it(program: Program) -> None:
+    _state(program, _sets(f"{MANUAL}/page#amount"), _usd("amount", "5"))
+    rules = _usd("allowance", "amount_of_the_state"), _usd("out", "allowance + 1")
+    program.file("law", GIVES, *rules)
+    assert program.reasons() == []
+    program.map(roots=("law",))
+    left = f"nothing answers it: the law leaves {LAW} to a page that sets it"
+    [refused] = program.reasons()
+    assert refused.startswith("open amount_of_the_state: ")
+    assert refused.endswith(f"{left}: load {MANUAL}/page")
+    # Without such a page, and without the record.
+    program.file("page", _usd("amount", "5"))
+    [refused] = program.reasons()
+    assert refused.endswith(f"{left}, and no file of the pool does")
+    program.file("law", *rules)
+    [refused] = program.reasons()
+    assert "it is not on the list of facts" in refused
+
+
+def test_a_yes_or_no_that_three_files_import_is_set_once(program: Program) -> None:
+    """The law decides one way into a status and leaves the other one to a page."""
+
+    place = f"{MANUAL}/law#by_the_page"
+    gives = _says("delegates", place) | {"name": "gives"}
+    status = _yes("status", "(by_law or by_the_page) and not barred")
+    program.file("law", gives, _yes("by_the_page", "asked_of_the_page"), status)
+    program.file("income", _yes("income_ok", "status or low_pay"), imports=("law",))
+    program.file("savings", _yes("savings_ok", "status or saves"), imports=("law",))
+    poor = _yes("poor", "status or (income_ok and savings_ok)")
+    program.file("root", poor, imports=("law", "income", "savings"))
+    said = _sets(f"{MANUAL}/page#by_choice", place)
+    program.file("page", said, _yes("by_choice", "chosen"), imports=("law",))
+    names = "barred by_law chosen low_pay saves asked_of_the_page".split()
+    facts = {name: ("Household", "yes or no") for name in names}
+    write_facts(program.root, facts, program.lists())
+
+    program.map(outputs=("poor",), roots=("root", "page"))
+    assert program.check() == []
+    asked = program.assemble().report["facts"]
+    assert set(asked) == {*names} - {"asked_of_the_page"}
+    # The list has a question for the place too. It never hides a page that is there.
+    program.map(outputs=("poor",))
+    [refused] = program.reasons()
+    assert refused.startswith("open asked_of_the_page: ")
+    assert refused.endswith(f"to a page that sets it: load {MANUAL}/page")
+    # Without a page, the question answers.
+    program.file("page", _yes("by_choice", "chosen"), imports=("law",))
+    assert program.check() == []
+    asked = program.assemble().report["facts"]
+    assert set(asked) == {*names} - {"chosen"}
+
+
+def test_a_place_that_the_section_and_its_paragraph_have_is_never_filled_twice(
+    program: Program,
+) -> None:
+    whole, part = f"{MANUAL}/law", f"{MANUAL}/law/a"
+    program.file("law", GIVES, _usd("allowance", "0"), _usd("out", "allowance"))
+    program.file("law/a", GIVES, _usd("allowance", "0"), _usd("more", "allowance"))
+    for page in (whole, part):
+        said = _sets(f"{MANUAL}/page#amount", f"{page}#allowance")
+        program.file("page", said, _usd("amount", "5"), imports=("law", "law/a"))
+        program.map(roots=("page",))
+        twice = "scope allowance: defined by more than one scoped module: "
+        refused = [one for one in program.reasons() if one.startswith(twice)]
+        assert len(refused) == 1 and f"{whole}, {part}" in refused[0]
+
+
+def test_a_section_and_its_paragraph_are_no_years_of_one_document(
+    program: Program,
+) -> None:
+    program.file("law", _usd("allowance", "1"), _usd("out", "allowance"))
+    program.file("law/a", _usd("allowance", "2"))
+    program.map(roots=("law", "law/a"))
+    reasons = " ".join(program.reasons())
+    whole, part = f"{MANUAL}/law", f"{MANUAL}/law/a"
+    assert f"A program holds one of them: {part} is a part of {whole}" in reasons
+    assert "years of one document" not in reasons

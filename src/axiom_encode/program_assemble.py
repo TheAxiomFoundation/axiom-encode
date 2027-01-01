@@ -215,8 +215,16 @@ FEDERAL_JURISDICTION = "us"
 GENERATOR_VERSION = 4
 GENERATOR_LINE = f"# Generator: programs-assemble/v{GENERATOR_VERSION}"
 
-#: Why two homes of one name are refused, and what to do about two years.
-_ONE_HOME = f". A program holds one of them. {HOW_TO_DECLARE}"
+
+def _one_home(targets: Sequence[str]) -> str:
+    """Why two homes of one name are refused, and what to do about it."""
+
+    for whole in targets:
+        for part in targets:
+            if part.startswith(f"{whole}/"):
+                return f". A program holds one of them: {part} is a part of {whole}"
+    return f". A program holds one of them. {HOW_TO_DECLARE}"
+
 
 _VALUE_KINDS = frozenset({"derived", "derived_relation", "data_relation"})
 _RELATION_KINDS = frozenset({"data_relation", "derived_relation"})
@@ -310,6 +318,10 @@ class Rule:
     line: int = field(default=0, compare=False)
     #: The rule that a ``sets`` replaces, and the one that comes in its place.
     sets: tuple[str, str] | None = None
+    #: The record that a ``sets`` names: it leaves that rule to the page.
+    record: str = ""
+    #: The rule that a ``delegates`` record leaves to somebody else.
+    leaves: str | None = None
 
     @property
     def ref(self) -> str:
@@ -658,7 +670,7 @@ def _read_module(
     except OSError as exc:  # a link to nothing, a folder with the name of a file
         raise AssembleError(f"{path}: cannot be read: {exc.strerror}") from exc
     try:
-        data, other_forms = load_law_file(data_bytes)
+        data, other_forms = load_law_file(data_bytes, target)
     except NotRead as exc:
         raise AssembleError(f"{path}: {exc}") from exc
     except (AttributeError, LookupError, ValueError, yaml.YAMLError) as exc:
@@ -717,6 +729,20 @@ def _sets(rule: Mapping[str, Any]) -> tuple[str, str] | None:
     return str(body.get("target")).strip(), str(body.get("value")).strip()
 
 
+def _record(rule: Mapping[str, Any]) -> str:
+    body = rule.get("source_relation")
+    basis = body.get("basis") if isinstance(body, Mapping) else None
+    said = basis.get("delegation") if isinstance(basis, Mapping) else None
+    return str(said or "").strip()
+
+
+def _leaves(rule: Mapping[str, Any]) -> str | None:
+    body = rule.get("source_relation")
+    if not isinstance(body, Mapping) or body.get("type") != "delegates":
+        return None
+    return str(body.get("target")).strip()
+
+
 def _as_text(value: Any) -> str | None:
     return None if value is None else str(value)
 
@@ -754,6 +780,8 @@ def _module_rules(
                 index=_as_text(raw.get("indexed_by")),
                 line=(lines or {}).get(raw["name"], 0),
                 sets=_sets(raw),
+                record=_record(raw),
+                leaves=_leaves(raw),
             )
         )
     return tuple(rules)
@@ -1077,6 +1105,8 @@ def _set(loaded: Loaded) -> Loaded:
         elif len({start for start, _ in new.days}) < len(new.days):
             why = f"{by[0].ref} sets it to {value}, and two versions of that begin on "
             why += "one day"
+        elif why := _not_left(target, by[0].record, rules):
+            why = f"{by[0].ref} sets it, and {why}"
         else:
             reads = (new.name,)
             now = replace(
@@ -1096,6 +1126,22 @@ def _set(loaded: Loaded) -> Loaded:
     return replace(
         loaded, modules=modules, not_set=tuple(trouble), set_rules=tuple(done)
     )
+
+
+def _not_left(place: str, record: str, rules: Mapping[str, Rule]) -> str | None:
+    """Why the record that a ``sets`` names doesn't leave this place to the page."""
+
+    if not record:
+        return "names no source_relation.basis.delegation that leaves it to the page"
+    found = rules.get(record)
+    if found is None:
+        return f"rests on {record}, which no loaded file has"
+    if found.leaves is None:
+        return f"rests on {record}, which isn't a source_relation of the type delegates"
+    if found.leaves != place:
+        why = f"rests on {record}, which is about {found.leaves}"
+        return f"{why}: encode the page again for a place that the law leaves to it"
+    return None
 
 
 def _first_gap(rule: Rule, days: tuple[str, str]) -> str | None:
@@ -1524,7 +1570,7 @@ def _duplicate_names(
             "scope",
             "defined by more than one module in the program: "
             + ", ".join(sorted(targets))
-            + _ONE_HOME,
+            + _one_home(sorted(targets)),
         )
         for name, targets in sorted(owners.items())
         if len(targets) > 1
@@ -2224,6 +2270,8 @@ def _open_names(
             why = (
                 f"{counted[0]} counts its members, and no loaded file says who they are"
             )
+        elif left := _left_open(readers, loaded, modules, name in facts):
+            why = left
         elif name not in facts:
             why = f"it is not on the list of facts{_near(name, result)}"
         elif name in result.name_alone:
@@ -2245,6 +2293,41 @@ def _open_names(
             why = f"read by {asked}, and {answers} answers it: {why}"
             refusals.append(Refusal(name, "open", why))
     return refusals
+
+
+def _left_open(
+    readers: Sequence[Rule],
+    loaded: Sequence[Module],
+    modules: Mapping[str, Module],
+    listed: bool,
+) -> str | None:
+    """What to do if the law leaves a reader to a page, and no loaded page sets it.
+
+    A ``listed`` fact answers instead, but only where the pool has no such page.
+    """
+
+    left = {rule.leaves for file in loaded for rule in file.rules}
+    places = [reader.ref for reader in readers if reader.ref in left]
+    if not places:
+        return None
+    why = f"the law leaves {' and '.join(places)} to a page that sets it"
+    here = {file.target for file in loaded}
+    if tried := [
+        rule.ref
+        for file in loaded
+        for rule in file.rules
+        if rule.sets is not None and rule.sets[0] in places
+    ]:
+        return f"{why}, and {' and '.join(sorted(tried))} is refused"
+    pages = [
+        file.target
+        for file in modules.values()
+        if file.target not in here
+        if any(rule.sets is not None and rule.sets[0] in places for rule in file.rules)
+    ]
+    if pages:
+        return f"{why}: load {' or '.join(sorted(pages))}"
+    return None if listed else f"{why}, and no file of the pool does"
 
 
 _FACT_MEASURES = {"yes or no": YES_NO, "amount": MONEY, "place": "text"}
@@ -2328,7 +2411,7 @@ def assemble(
                 "scope",
                 "defined by more than one scoped module: "
                 + ", ".join(targets)
-                + _ONE_HOME,
+                + _one_home(targets),
             )
         )
 
