@@ -2089,3 +2089,592 @@ CASES_191 = r"""- name: Pay-period obligation one cent above the adjusted limit
     nz:statutes/act/public/2011/0062/section/191#section_191_end_of_year_capped_amount: 99.995
     nz:statutes/act/public/2011/0062/section/191#section_191_end_of_year_repayment_obligation: 99.995
 """
+
+CREDIT = TAX + "zz-1"
+POINTING = (
+    "The fee is calculated using the formula in section MD 3"
+    " (Calculation of the credit)\n"
+)
+
+
+def divided(second, *operations, numbers=(), extra=()):
+    """An entry that divides a clause: a pointer, then a calculation."""
+    text = POINTING + second
+    start = len(POINTING)
+    return entry(
+        text,
+        part(),
+        part(
+            start,
+            operations=[(text.index(w, start), w, k) for w, k in operations],
+            numbers=[(text.index(n, start), n, why) for n, why in numbers],
+        ),
+        cite=CREDIT,
+        extra=extra,
+    )
+
+
+def levy(row, rules, outputs, **inputs):
+    """The findings for the calculation that the second part states."""
+    second = row["text"][len(POINTING) :]
+    return findings(
+        row["text"],
+        [rule(name, formula, second, cite=CREDIT) for name, formula in rules.items()],
+        dict(b=4, c=10, d=6) | inputs,
+        outputs,
+        CREDIT,
+    )
+
+
+@pytest.mark.parametrize(
+    "how,word,kind,right,wrong",
+    [
+        (
+            "by dividing the income by the count",
+            "dividing",
+            "divide",
+            "c / d",
+            "c + d",
+        ),
+        (
+            "by subtracting the rent from the income",
+            "subtracting",
+            "subtract",
+            "c - d",
+            "c + d",
+        ),
+        ("as the income reduced by the rent", "reduced", "subtract", "c - d", "c"),
+        ("as the income increased by the grant", "increased", "add", "c + d", "c * d"),
+        ("by adding the grant to the income", "adding", "add", "c + d", "d"),
+    ],
+)
+def test_a_part_asks_for_its_listed_operation(
+    monkeypatch, how, word, kind, right, wrong
+):
+    row = divided(f"The levy is calculated {how}.", (word, kind))
+    install(monkeypatch, row)
+    values = dict(c=10, d=6)
+    for formula, passes in ((right, True), (wrong, False)):
+        issues = levy(row, {"levy": formula}, {"levy": eval(formula, {}, values)})
+        assert (not formula_issues(issues)) == passes, (formula, issues)
+
+
+def test_a_part_needs_each_operation_on_the_list(monkeypatch):
+    second = "The levy is calculated as the income reduced by the rent and then halved."
+    row = divided(second, ("reduced", "subtract"))
+    install(monkeypatch, row)
+    assert formula_issues(levy(row, {"levy": "c - d"}, {"levy": 4}))
+    row = divided(second, ("reduced", "subtract"), ("halved", "divide"))
+    install(monkeypatch, row)
+    assert formula_issues(levy(row, {"levy": "c - d"}, {"levy": 4}))
+    assert not formula_issues(levy(row, {"levy": "(c - d) / 2"}, {"levy": 2}))
+
+
+def test_an_undivided_clause_keeps_its_printed_reading(monkeypatch):
+    text = "The levy is calculated by dividing the income by the count."
+    row = entry(text, reduced(text, "dividing", kind="divide"))
+    install(monkeypatch, row)
+    [branch] = branches(CITE, text)
+    assert branch.clause_part == row["parts"][0] and branch.divided_clause is None
+    assert list(cr.listed(branch, [(branch, None)])) == [(branch, None)]
+
+
+@pytest.mark.parametrize("how,call", [("down", "floor"), ("up", "ceil")])
+def test_rounding_belongs_to_the_part_that_states_it(monkeypatch, how, call):
+    row = divided(
+        "The levy is calculated by multiplying the income by the rate,"
+        f" rounded {how} to the nearest dollar.",
+        ("multiplying", "multiply"),
+    )
+    install(monkeypatch, row)
+    inputs = dict(c=10.5, d=6.1, e=3.7)
+    near, half, other = (64, 61, 3) if how == "down" else (65, 67.1, 4)
+
+    def rounding(rules, outputs):
+        issues = levy(row, rules, outputs, **inputs)
+        return [issue for issue in issues if "rounding" in issue.check]
+
+    assert not rounding({"levy": f"{call}(c * d)"}, {"levy": near})
+    assert rounding(
+        {"levy": "c * d", "other": f"{call}(e)"}, {"levy": 64.05, "other": other}
+    )
+    assert rounding({"levy": f"{call}(c) * d"}, {"levy": half})
+
+
+def test_rounding_names_its_part():
+    first = "The fee is the income multiplied by the rate\n"
+    second = "The levy is the income multiplied by the share, rounded down."
+    whole = (0, len(first + second))
+    parts = [
+        sc.SourceStructureBranch(
+            (), "formula-clause", "", t, a, b, divided_clause=whole
+        )
+        for t, a, b in ((first, 0, len(first)), (second, len(first), whole[1]))
+    ]
+    rounding = sc.SourceStructureBranch(
+        (), "rounding-clause", "", first + second, *whole
+    )
+
+    def bound(formulas):
+        return sc._rounding_source_formula_branches(rounding, formula_branches=formulas)
+
+    assert bound(parts) == (parts[1],)
+    assert bound(parts[:1]) == ()
+
+
+def test_a_rounding_is_a_calculation(monkeypatch):
+    first = POINTING.rstrip() + ", rounded down to the nearest dollar"
+    second = "The levy is calculated by multiplying the income by the rate."
+    text = first + "\n" + second
+    levy_part = part(
+        len(first) + 1,
+        operations=[(text.index("multiplying"), "multiplying", "multiply")],
+    )
+    with pytest.raises(ValueError):
+        install(monkeypatch, entry(text, part(), levy_part, cite=CREDIT))
+    rounded = part(
+        operations=[(text.index("rounded down"), "rounded down", "by_review")],
+        numbers=[(text.index("3"), "3", "reference")],
+    )
+    question = 'Is the fee "rounded down" to whole dollars?'
+    row = entry(text, rounded, levy_part, cite=CREDIT, extra=[question])
+    install(monkeypatch, row)
+
+    def issues(fee, levy, outputs):
+        return findings(
+            text,
+            [
+                rule("fee", fee, first, cite=CREDIT),
+                rule("levy", levy, second, cite=CREDIT),
+            ],
+            dict(c=10.5, d=6.1, unrounded_fee=3.7),
+            outputs,
+            CREDIT,
+        )
+
+    good = issues("floor(unrounded_fee)", "c * d", dict(fee=3, levy=64.05))
+    assert not [i for i in good if "rounding" in i.check or "formula" in i.check], good
+    other = issues("unrounded_fee", "floor(c * d)", dict(fee=3.7, levy=64))
+    assert any("rounding" in i.check for i in other)
+
+
+def test_a_condition_in_a_part_is_asked_as_in_the_whole_clause(monkeypatch):
+    row = divided(
+        "If the income is more than $500, the levy is calculated by multiplying the"
+        " income by the rate.",
+        ("multiplying", "multiply"),
+        numbers=[("500", "condition")],
+    )
+    rules, outputs = {"levy": "if c > 500: c * d else: 0"}, {"levy": 3600}
+    install(monkeypatch)
+    before = {i.check for i in levy(row, rules, outputs, c=600)}
+    install(monkeypatch, row)
+    after = {i.check for i in levy(row, rules, outputs, c=600)}
+    assert after <= before
+    assert not any("formula" in check for check in after)
+
+
+STATUS = "us/statute/26/63"
+STATUS_TEXT = (
+    "(a) The notice is given.\n"
+    "(g) For purposes of this section, marital status shall be determined under"
+    " section 7703.\n"
+    "(h) The notice is kept."
+)
+STATUS_SENTENCE = STATUS + "(g) cannot be encoded until us/statute/26/7703 is encoded."
+
+
+def deferral(text, cite, label, reason, blocked_by=None, marks=None):
+    """The findings on one deferred provision."""
+    record = dict(
+        output=f"{sc._rulespec_target_base(cite)}/{label}#left_out", reason=reason
+    )
+    if blocked_by is not None:
+        record["blocked_by"] = blocked_by
+    content = yaml.safe_dump(
+        dict(
+            format="rulespec/v1",
+            module=dict(
+                source_verification=dict(corpus_citation_path=cite),
+                deferred_outputs=[record],
+            ),
+            rules=[rule("notice", "c", "The notice is given.", cite=cite)],
+        )
+    )
+    return [
+        i
+        for i in analyze(cite, text, content, (), marks).issues
+        if "deferral" in i.check
+    ]
+
+
+def status_entry():
+    clause = STATUS_TEXT.split("\n")[1]
+    return entry(
+        STATUS_TEXT,
+        part(targets=["us/statute/26/7703"]),
+        clause=clause,
+        cite=STATUS,
+    )
+
+
+@pytest.mark.parametrize(
+    "reason", ["Cannot be computed until 26 U.S.C. 7703 is encoded.", STATUS_SENTENCE]
+)
+def test_a_deferral_takes_either_sentence(monkeypatch, reason):
+    install(monkeypatch, status_entry())
+    assert not deferral(STATUS_TEXT, STATUS, "g", reason)
+
+
+def test_the_message_gives_the_sentence_of_the_entry(monkeypatch):
+    install(monkeypatch, status_entry())
+    [issue] = deferral(STATUS_TEXT, STATUS, "g", "Later.")
+    assert f"`{STATUS_SENTENCE}`" in issue
+    [issue] = deferral(STATUS_TEXT, STATUS, "h", "Later.")
+    assert "reviewed entry" not in issue
+
+
+def test_a_deferral_lists_outputs_of_the_named_provision(monkeypatch):
+    install(monkeypatch, status_entry())
+    named, other = "us:statutes/26/7703#status", "us:statutes/26/7704#status"
+    assert not deferral(STATUS_TEXT, STATUS, "g", STATUS_SENTENCE, [named])
+    for blockers in ([other], [named, other], []):
+        assert deferral(STATUS_TEXT, STATUS, "g", STATUS_SENTENCE, blockers)
+
+
+def test_a_provision_that_also_calculates_is_not_deferred_as_a_pointer(monkeypatch):
+    clause = (
+        "2\nThe fee is calculated using the formula in section 111\n"
+        "the base multiplied by the rate."
+    )
+    text = f"1\nThe notice is given.\n{clause}\n3\nThe notice is kept."
+    marks = [[m.start(), m.end(), "label"] for m in re.finditer(r"(?m)^\d$", text)]
+    target = STUDENT + "111"
+    at = clause.index("the base")
+    reason = S191 + f"(2) cannot be encoded until {target} is encoded."
+    pointer = part(targets=[target])
+    computation = part(
+        at, operations=[(clause.index("multiplied"), "multiplied", "multiply")]
+    )
+    install(monkeypatch, entry(text, pointer, computation, clause=clause, cite=S191))
+    assert deferral(text, S191, "2", reason, marks=marks)
+    install(monkeypatch, entry(text, pointer, clause=clause, cite=S191))
+    assert not deferral(text, S191, "2", reason, marks=marks)
+
+
+def test_an_operation_left_to_review(monkeypatch):
+    text = (
+        "Category 27.0 benefit is calculated as the lesser of the credit reduced by the"
+        " cost and the grant."
+    )
+    row = entry(
+        text,
+        part(
+            numbers=LABEL,
+            operations=[
+                (text.index("lesser of"), "lesser of", "by_review"),
+                (text.index("reduced"), "reduced", "subtract"),
+            ],
+        ),
+        extra=['Does the rule take the "lesser of" the two amounts?'],
+    )
+    install(monkeypatch, row)
+    assert not formula_issues(check(text, "min(c - d, b)", 4))
+    assert formula_issues(check(text, "min(c + d, b)", 4))
+
+
+def test_question_for_what_the_entry_sets_aside(monkeypatch):
+    plain = entry(AMOUNT, reduced(AMOUNT))
+    assert cr._SET_ASIDE not in cr.questions(plain)
+    for lists in (dict(numbers=LABEL), dict(signs=[(14, "benefit")])):
+        row = entry(AMOUNT, reduced(AMOUNT, **lists))
+        install(monkeypatch, row)
+        assert cr._SET_ASIDE in row["reviewer_must_verify"]
+        row["reviewer_must_verify"].remove(cr._SET_ASIDE)
+        with pytest.raises(ValueError):
+            install(monkeypatch, row)
+
+
+@pytest.mark.parametrize("because", ["label", "reference", "name"])
+@pytest.mark.parametrize(
+    "value,printed",
+    [
+        ("$12", "12"),
+        ("NZ$12", "12"),
+        ("12%", "12"),
+        ("12 percent", "12"),
+        ("12 days", "12"),
+        ("twelve dollars", "twelve"),
+        ("12-14", "12"),
+        ("1/2", "1"),
+    ],
+)
+def test_a_number_with_a_unit_states_a_value(monkeypatch, value, printed, because):
+    text = f"The fee is calculated as the credit reduced by {value} of the cost."
+    at = text.index(value) + value.index(printed)
+    with pytest.raises(ValueError):
+        install(
+            monkeypatch, entry(text, reduced(text, numbers=[(at, printed, because)]))
+        )
+    if value != "1/2":
+        install(
+            monkeypatch,
+            entry(text, reduced(text, numbers=[(at, printed, "condition")])),
+        )
+
+
+def test_a_number_alone_on_its_line_is_a_label(monkeypatch):
+    text = "3\nMembers pay a fee calculated as the credit reduced by the cost."
+    install(monkeypatch, entry(text, reduced(text, numbers=[(0, "3", "label")])))
+    with pytest.raises(ValueError):
+        text = text.replace("\n", " ")
+        install(monkeypatch, entry(text, reduced(text, numbers=[(0, "3", "label")])))
+
+
+@pytest.mark.parametrize(
+    "print_",
+    ["reduced by the cost and then halved", "reduced by the cost plus the fee"],
+)
+def test_one_print_gives_one_operation(monkeypatch, print_):
+    text = f"The levy is calculated as the income {print_}."
+    with pytest.raises(ValueError):
+        install(monkeypatch, entry(text, reduced(text, print_)))
+    install(
+        monkeypatch,
+        entry(
+            text,
+            reduced(text, print_, kind="by_review"),
+            extra=[f'Is the income "{print_}"?'],
+        ),
+    )
+
+
+def law_entry(cite, start, end, operations=(), masks=(), numbers=(), extra=()):
+    """An entry for a clause of a stored law. A number is given with what precedes it."""
+    clause = LAWS[cite][0][start:end]
+    spots = {
+        (found.end() - len(number), number, because)
+        for before, number, because in numbers
+        for found in re.finditer(re.escape(before + number) + r"(?!\d)", clause)
+    }
+    return entry(
+        LAWS[cite][0],
+        part(
+            numbers=sorted(spots),
+            signs=sorted(
+                (m.start(), w) for w in masks for m in re.finditer(re.escape(w), clause)
+            ),
+            operations=sorted((clause.index(w), w, kind) for w, kind in operations),
+        ),
+        clause=clause,
+        cite=cite,
+        extra=extra,
+    )
+
+
+MK_NUMBERS = [
+    ("year\n", "2", "label"),
+    ("credit\n", "3", "label"),
+    ("amount\n", "4", "label"),
+    ("MK ", "2", "reference"),
+    ("(", "2", "reference"),
+    ("(", "3", "reference"),
+    ("(", "4", "reference"),
+]
+QUARTER = ("quarter of", "multiply")
+COMPARED = 'Is "quarter of" the contributions only the amount compared?'
+CAPPED = 'Is the "up to a maximum" a cap on the amount?'
+SHARE = "contributions * 0.25"
+GROSSED_UP = (
+    "increased by an amount that, after the tax deduction were made, would result in an"
+    " amount equal to"
+)
+LAW_FILES = {
+    TAX + "mb-11": (
+        [
+            law_entry(
+                TAX + "mb-11",
+                627,
+                952,
+                [("total of", "by_review"), ("−", "subtract"), ("÷", "divide")],
+                numbers=[("income\n", "2", "label"), ("(", "1", "reference")],
+                extra=['Does "total of" take in each amount of subsection (1)?'],
+            ),
+            law_entry(TAX + "mb-11", 953, 1099),
+        ],
+        {
+            "included": (
+                "if amounts > 500: (amounts - 500) / caregivers else: 0",
+                [(627, 952)],
+            )
+        },
+        [(dict(amounts=900, caregivers=2), dict(included=200))],
+    ),
+    TAX + "mc-1": (
+        [
+            law_entry(
+                TAX + "mc-1",
+                260,
+                973,
+                [("made up of", "add")],
+                numbers=[("credits\n", "2", "label")]
+                + [
+                    (act + " ", number, "reference")
+                    for act, number in (
+                        ("MD", "3"),
+                        ("MD", "4"),
+                        ("MD", "10"),
+                        ("MZ", "1"),
+                        ("MD", "11"),
+                        ("MD", "12"),
+                        ("ME", "1"),
+                        ("MG", "1"),
+                    )
+                ],
+            ),
+            law_entry(TAX + "mc-1", 974, 1334),
+        ],
+        {"credit": ("family + work + parental + minimum + start", [(260, 973)])},
+        [
+            (
+                dict(family=10, work=20, parental=30, minimum=40, start=50),
+                dict(credit=150),
+            )
+        ],
+    ),
+    TAX + "mk-4": (
+        [
+            law_entry(
+                TAX + "mk-4",
+                161,
+                425,
+                [QUARTER, ("up to a maximum", "by_review")],
+                numbers=MK_NUMBERS,
+                extra=[CAPPED],
+            ),
+            law_entry(TAX + "mk-4", 426, 811, [QUARTER], numbers=MK_NUMBERS),
+            law_entry(
+                TAX + "mk-4",
+                812,
+                1043,
+                [("quarter of", "by_review")],
+                numbers=MK_NUMBERS,
+                extra=[COMPARED],
+            ),
+            law_entry(
+                TAX + "mk-4",
+                1044,
+                1197,
+                [("×", "multiply"), ("÷", "divide")],
+                numbers=MK_NUMBERS,
+            ),
+        ],
+        {
+            "full": (f"min({SHARE}, 260.72)", [(161, 425)]),
+            "limit": ("260.72 * days / 365", [(1044, 1197)]),
+            "credit": (
+                f"if {SHARE} <= limit: {SHARE} else: limit",
+                [(426, 811), (812, 1043)],
+            ),
+        },
+        [
+            (
+                dict(contributions=paid, days=days),
+                dict(
+                    full=min(paid / 4, 260.72),
+                    limit=260.72 * days / 365,
+                    credit=min(paid / 4, 260.72 * days / 365),
+                ),
+            )
+            for paid, days in (
+                (400, 300),
+                (2000, 300),
+                (4 * 260.72 * 300 / 365, 300),
+                (1042.88, 365),
+                (5000, 365),
+            )
+        ],
+    ),
+    TAX + "md-2": (
+        [
+            law_entry(
+                TAX + "md-2",
+                932,
+                1303,
+                [("−", "subtract"), ("×", "multiply"), ("÷", "divide")],
+                masks=["reduce"],
+                numbers=[
+                    ("credit\n", "3", "label"),
+                    ("(", "2", "reference"),
+                    ("(", "3", "reference"),
+                    ("MD ", "1", "reference"),
+                    ("MD ", "16", "reference"),
+                ],
+            ),
+            law_entry(TAX + "md-2", 1304, 1743),
+        ],
+        {"applied": ("(amount - used) * 365 / 70", [(932, 1303)])},
+        [(dict(amount=100, used=30), dict(applied=365))],
+    ),
+    STUDENT + "78": (
+        [
+            law_entry(
+                STUDENT + "78",
+                222,
+                541,
+                [("×", "multiply")],
+                masks=["-"],
+                numbers=[("", "2", "label")],
+            )
+        ],
+        {"owed": ("rate * income", [(222, 541)])},
+        [(dict(rate=0.12, income=50000), dict(owed=6000))],
+    ),
+    SOCIAL + "section/350": (
+        [
+            law_entry(SOCIAL + "section/350", 108, 385),
+            law_entry(
+                SOCIAL + "section/350",
+                386,
+                721,
+                [(GROSSED_UP, "by_review")],
+                numbers=[("", "3", "label")],
+                extra=[f'Is the payment "{GROSSED_UP}"?'],
+            ),
+        ],
+        {"tax": ("payment * rate / (1 - rate)", [(386, 721)])},
+        [(dict(payment=80, rate=0.2), dict(tax=20))],
+    ),
+}
+
+
+@pytest.mark.parametrize("cite", LAW_FILES)
+def test_a_file_for_a_stored_law(monkeypatch, cite):
+    rows, formulas, cases = LAW_FILES[cite]
+    text, marks = LAWS[cite]
+    rules = [
+        rule(name, formula, *(text[a:b] for a, b in spans), cite=cite)
+        for name, (formula, spans) in formulas.items()
+    ]
+    content = yaml.safe_dump(
+        dict(
+            format="rulespec/v1",
+            module=dict(source_verification=dict(corpus_citation_path=cite)),
+            rules=rules,
+        ),
+        allow_unicode=True,
+    )
+    prefix = sc._rulespec_target_base(cite) + "#"
+    cases = [
+        dict(
+            name=f"case {n}",
+            period="2026",
+            input={prefix + "input." + k: v for k, v in inputs.items()},
+            output={prefix + k: v for k, v in outputs.items()},
+        )
+        for n, (inputs, outputs) in enumerate(cases)
+    ]
+    install(monkeypatch)
+    assert formula_issues(analyze(cite, text, content, cases, marks).issues)
+    install(monkeypatch, *rows)
+    assert not formula_issues(analyze(cite, text, content, cases, marks).issues)

@@ -1145,6 +1145,7 @@ def _complete_source_obligations(module, complete_source_module, outline):
         branch.setdefault("schedule", None)
         branch.setdefault("publisher_spans", None)
         branch.setdefault("clause_part", None)
+        branch.setdefault("divided_clause", None)
         # The worker answers in JSON, which has no sets.
         for names in (
             "rules_without_stray_numbers",
@@ -1236,6 +1237,7 @@ def test_noncoverage_comparison_detects_the_us_sentence_branch(
         "publisher_spans": None,
         "clause_part": None,
         "clause_rules": [],
+        "divided_clause": None,
         "rules_without_stray_numbers": [],
         "module_rules": [],
         "rules_without_stray_readers": [],

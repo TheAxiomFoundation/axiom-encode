@@ -9,6 +9,7 @@ from .entry_evidence import quotes
 _NO_CALCULATION = "Does the file claim no calculation for these words?"
 _CALCULATION = "Does the rule for these words perform each listed operation in the order the law gives?"
 _SEPARATE = "Does each part belong to a different rule?"
+_SET_ASIDE = "Is each number, sign and word that the entry sets aside no part of the calculation?"
 _NO_VALUE = ("label", "reference", "name")
 _VALUE = ("condition", "period", "precision")
 _KINDS = ("add", "subtract", "multiply", "divide", "by_review")
@@ -25,6 +26,8 @@ def questions(row):
         result.append(_NO_CALCULATION)
     if "a_computation" in states:
         result.append(_CALCULATION)
+    if any(part["not_operands"] or part["not_operations"] for part in row["parts"]):
+        result.append(_SET_ASIDE)
     if len(row["parts"]) > 1:
         result.append(_SEPARATE)
     return result
@@ -56,6 +59,29 @@ def _whole_number(text, start, end):
         )
     return not (
         re.search(r"\d[.,]?$", text[:start]) or re.match(r"[.,]?\d", text[end:])
+    )
+
+
+def _states_a_value(text, start, end, listed):
+    """Whether money, a percent sign, a unit or another number belongs to this one.
+
+    A number that stands alone on its line is a label, whatever the next line says.
+    """
+    from . import reviewed_readings as rr
+
+    line = text.rfind("\n", 0, start) + 1
+    stop = text.find("\n", end)
+    if stop >= 0 and text[line:stop].strip() == text[start:end]:
+        text = text[:stop]
+    return not rr._unmarked(text, start, end, listed)
+
+
+def _one_operation(printed, kind):
+    """Whether these words or signs print no second operation beside this one."""
+    from . import source_completeness as sc
+
+    return sc._formula_operation_kinds(printed) <= {kind} and (
+        sum(1 for _ in sc._UNREAD_OPERATION.finditer(printed)) < 2
     )
 
 
@@ -108,15 +134,19 @@ def valid(row):
             )
         ):
             return False
-    asked = set(row["reviewer_must_verify"]) - set(questions(row))
-    occupied = set()
     for part, start, end in _parts(row):
         if not (0 <= start < end <= len(text) and text[start:end].strip()):
             return False
         if not all(isinstance(part[key], list) for key in (*_FIELDS, "points_to")):
             return False
+    asked = set(row["reviewer_must_verify"]) - set(questions(row))
+    occupied = set()
+    numbers = {}
+    for part, start, end in _parts(row):
         if part["states"] == "no_computation":
-            if any(part[key] for key in _FIELDS):
+            if any(part[key] for key in _FIELDS) or sc._ROUNDING_LANGUAGE.search(
+                text[start:end]
+            ):
                 return False
         elif not part["operations"] or part["points_to"]:
             return False
@@ -149,6 +179,7 @@ def valid(row):
                         text, at, stop
                     ):
                         return False
+                    numbers[at, stop] = item["because"]
                 elif key == "not_operations":
                     if (
                         re.search(rf"\d|\b{sc._ENGLISH_NUMBER_WORD}\b", printed, re.I)
@@ -170,7 +201,13 @@ def valid(row):
                     if question is None:
                         return False
                     asked.remove(question)
-    return True
+                elif not _one_operation(printed, item["kind"]):
+                    return False
+    listed = {i for span in numbers for i in range(*span)}
+    return not any(
+        because in _NO_VALUE and _states_a_value(text, *span, listed)
+        for span, because in numbers.items()
+    )
 
 
 _NUMERIC_CALL = re.compile(
@@ -292,6 +329,7 @@ def apply(obligations, entries, positions):
         if not row or branch.computation_chapeaux or branch.text != row["text"]:
             yield branch
             continue
+        divided = (branch.start, branch.end) if len(row["parts"]) > 1 else None
         for part, start, end in _parts(row):
             if part["states"] == "no_computation":
                 if positions is not None:
@@ -303,6 +341,7 @@ def apply(obligations, entries, positions):
                 end=branch.start + end,
                 text=branch.text[start:end],
                 clause_part=part,
+                divided_clause=divided,
                 structural_numeric_spans=tuple(
                     (a - start, b - start)
                     for a, b in branch.structural_numeric_spans
@@ -363,6 +402,68 @@ def shape_source(branch, source):
     return source[: branch.start] + branch.text + source[branch.end :]
 
 
+def parts_stating(clause, formulas, pattern):
+    """The calculations of a divided clause in whose words the pattern begins."""
+    starts = [clause.start + match.start() for match in pattern.finditer(clause.text)]
+    return tuple(
+        part
+        for part in formulas
+        if part.divided_clause is not None
+        and part.path == clause.path
+        and part.divided_clause[0] <= clause.start
+        and clause.end <= part.divided_clause[1]
+        and any(part.start <= at < part.end for at in starts)
+    )
+
+
+def _spans(part, *fields):
+    """Where the listed prints stand in the words of this part."""
+    for field in fields:
+        for item in part[field]:
+            start = item["at"] - part["at"]
+            yield start, start + len(item["print"])
+
+
+def _all_listed(text, places):
+    """Whether each operation word of these words stands in one of the places."""
+    from . import source_completeness as sc
+
+    places = tuple(places)
+    return all(
+        any(a <= match.start() and match.end() <= b for a, b in places)
+        for match in sc._UNREAD_OPERATION.finditer(text)
+    )
+
+
+def _listed_kinds(part):
+    return frozenset(op["kind"] for op in part["operations"]) - {"by_review"}
+
+
+def listed(branch, readings):
+    """The readings of a clause that don't come from its entry.
+
+    A part of a divided clause is a cut that only the entry makes. So its rule also has
+    to perform the operations that the entry lists, and the entry has to account for
+    each operation word in the part.
+    """
+    from . import source_completeness as sc
+
+    part = branch.clause_part
+    if branch.divided_clause is None or part is None:
+        yield from readings
+        return
+    if not _all_listed(branch.text, _spans(part, "operations", "not_operations")):
+        return
+    kinds = _listed_kinds(part)
+    for read, asked in readings:
+        shown = (
+            sc._formula_operation_kinds(read.computation_text)
+            if asked is None
+            else asked
+        )
+        yield read, asked if kinds <= shown else kinds | shown
+
+
 def reading(branch, rule_name, formula, environment):
     """Read the masked part only when the entry accounts for the operations in it."""
     from . import source_completeness as sc
@@ -370,22 +471,12 @@ def reading(branch, rule_name, formula, environment):
     part = branch.clause_part
     if part is None or rule_name not in branch.clause_rules:
         return
-
-    def span(item):
-        start = item["at"] - part["at"]
-        return start, start + len(item["print"])
-
     text = sc._mask_numeric_spans(
-        branch.text,
-        (span(item) for item in part["not_operands"] + part["not_operations"]),
+        branch.text, _spans(part, "not_operands", "not_operations")
     )
-    places = [span(item) for item in part["operations"]]
-    if any(
-        not any(a <= match.start() and match.end() <= b for a, b in places)
-        for match in sc._UNREAD_OPERATION.finditer(text)
-    ):
+    if not _all_listed(text, _spans(part, "operations")):
         return
-    kinds = frozenset(op["kind"] for op in part["operations"]) - {"by_review"}
+    kinds = _listed_kinds(part)
     detected = sc._formula_operation_kinds(text)
     detected.update(
         kind
@@ -445,6 +536,22 @@ def referrals(cite, text, branches, marked, rules):
         ):
             result[path] = {target for p in row["parts"] for target in p["points_to"]}
     return result
+
+
+def reasons(cite, path, targets):
+    """The sentence for a deferral whose provision an entry reads, for the message."""
+    if not targets:
+        return ""
+    current = cite + "".join(f"({label})" for label in path)
+    sentences = " or ".join(
+        f"`{current} cannot be encoded until {target} is encoded.`"
+        for target in sorted(targets)
+    )
+    return (
+        "\nA reviewed entry names what this branch points to. So the `reason` can also"
+        f" read: {sentences} With it, `blocked_by` is optional and may list only outputs"
+        " of that provision."
+    )
 
 
 def precise(reason, cite, path, targets, blockers):

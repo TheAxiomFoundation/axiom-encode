@@ -312,6 +312,10 @@ class SourceStructureBranch:
     clause_rules: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
+    # Start and end of the whole clause, if its entry divides it and this is one part.
+    divided_clause: tuple[int, int] | None = dataclass_field(
+        default=None, compare=False, repr=False
+    )
 
     # The publisher's marks of a New Zealand row, on its formula clauses, and
     # the rules that may be held against a clause without its marked numbers
@@ -15096,16 +15100,19 @@ def _deferred_coverage(
             candidate_scope_text: str,
             candidate_path: tuple[str, ...],
         ) -> bool:
-            if candidate_scope_text and (targets := referrals.get(candidate_path)):
-                if "blocked_by" in record and not exact_blockers:
-                    return False
-                return clause_readings.precise(
+            if (
+                candidate_scope_text
+                and (targets := referrals.get(candidate_path))
+                and ("blocked_by" not in record or exact_blockers)
+                and clause_readings.precise(
                     reason,
                     corpus_citation_path,
                     candidate_path,
                     targets,
                     blocker_targets if "blocked_by" in record else None,
                 )
+            ):
+                return True
             if "blocked_by" in record:
                 return (
                     exact_blockers
@@ -15359,6 +15366,8 @@ def _deferred_coverage(
                     # branch the reader did not find.
                     branch_is_read=not unread_branch_note,
                     own_section_hint=True,
+                ) + clause_readings.reasons(
+                    corpus_citation_path, display_path or path, referrals.get(path)
                 )
             issues.append(
                 ValidationIssue(
@@ -39896,18 +39905,27 @@ def _formula_clause_readings(
     Two exact New Zealand sentences are read all the same (`nz_formula_shapes`). The
     rule's whole formula, which ``rule_text`` gives, is then compared with the one
     that the sentence states, and no other rule may use a stray number on it.
+
+    Where a reviewed entry divides the clause, these readings of a part also ask for
+    the operations that the entry lists (`clause_readings.listed`). The entry's own
+    reading comes last.
     """
 
-    yield branch, operation_kinds
-    yield from _marked_clause_readings(
+    yield from clause_readings.listed(
         branch,
-        operation_kinds,
-        path=path,
-        rule_name=rule_name,
-        formula=formula,
-        environment=environment,
-        source_text=source_text,
-        rule_text=rule_text,
+        itertools.chain(
+            ((branch, operation_kinds),),
+            _marked_clause_readings(
+                branch,
+                operation_kinds,
+                path=path,
+                rule_name=rule_name,
+                formula=formula,
+                environment=environment,
+                source_text=source_text,
+                rule_text=rule_text,
+            ),
+        ),
     )
     yield from clause_readings.reading(branch, rule_name, formula, environment)
 
@@ -49813,8 +49831,11 @@ def _source_exception_branches(
                 _EXCEPTION_LANGUAGE.search(branch_text) is None
                 and _source_has_arithmetic_comparison_condition(branch_text)
                 and any(
-                    formula_branch.start == branch_start
-                    and formula_branch.end == branch_end
+                    (
+                        formula_branch.divided_clause
+                        or (formula_branch.start, formula_branch.end)
+                    )
+                    == (branch_start, branch_end)
                     for formula_branch in formula_branches
                 )
             ):
@@ -52109,6 +52130,10 @@ def _rounding_source_formula_branches(
                 key=lambda branch: branch.end - branch.start,
             ),
         )
+    if parts := clause_readings.parts_stating(
+        rounding_branch, formula_branches, _ROUNDING_LANGUAGE
+    ):
+        return parts
     if not _rounding_text_refers_to_result(rounding_branch.text):
         return ()
     preceding = tuple(
