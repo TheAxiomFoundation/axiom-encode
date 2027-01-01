@@ -45992,6 +45992,8 @@ class ValidatorPipeline:
             source_root,
             current_file=rulespec_file,
         ):
+            if concept.symbol is None:
+                continue
             import_base = concept.import_target.split("#", 1)[0]
             if self._imports_cover_path(imports, import_base):
                 continue

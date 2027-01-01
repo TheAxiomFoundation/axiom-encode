@@ -17733,7 +17733,7 @@ module:
 
     "Individual responsibility contract" or "IRC" means the contract entered into by the participant and the county department pursuant to section 26-2-708.
 rules:
-  - name: is_individual_responsibility_contract
+  - name: individual_responsibility_contract
     kind: input
     entity: Person
     dtype: Boolean
@@ -17767,7 +17767,7 @@ rules:
         )
         assert "individual responsibility contract" in prompt
         assert (
-            "statutes/crs/26-2-703/12#is_individual_responsibility_contract" in prompt
+            "statutes/crs/26-2-703/12#individual_responsibility_contract" in prompt
         )
         assert (
             "import or re-export that exact canonical concept instead of duplicating it locally"
@@ -23709,8 +23709,7 @@ rules:
         canonical_item = copied_sources[(str(context_file), "canonical_concept")]
         assert canonical_item["import_path"] == "us:statutes/26/1402/b"
         assert (
-            "`self-employment income` -> import "
-            "`us:statutes/26/1402/b#self_employment_income_for_section_1401_a`"
+            "`self-employment income` -> inspect `us:statutes/26/1402/b`"
             in canonical_item["label"]
         )
         companion_item = copied_sources[

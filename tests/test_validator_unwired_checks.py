@@ -29,8 +29,8 @@ KNOWN_UNWIRED = frozenset(
         "_check_imported_stub_dependencies",
         # Called by tests only.
         "_check_cross_statute_definition_imports",
-        # No caller at all.
         "_check_resolved_canonical_concept_imports",
+        # No caller at all.
         "_check_resolved_defined_term_imports",
     }
 )

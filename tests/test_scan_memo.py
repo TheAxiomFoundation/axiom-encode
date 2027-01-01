@@ -286,7 +286,7 @@ def test_concept_memo_sees_added_deleted_and_renamed_files(monkeypatch, tmp_path
     _assert_memo_matches_unmemoized(monkeypatch, root)
 
     added = root / "statutes" / "gamma.yaml"
-    added.write_text(_module("canonical gamma concept", "gamma_concept"))
+    added.write_text(_module("canonical gamma concept", "canonical_gamma_concept"))
     after_add = _assert_memo_matches_unmemoized(monkeypatch, root)
     assert "canonical gamma concept" in {c.term for c in after_add}
 
@@ -298,9 +298,10 @@ def test_concept_memo_sees_added_deleted_and_renamed_files(monkeypatch, tmp_path
     renamed.parent.mkdir()
     added.rename(renamed)
     after_rename = _assert_memo_matches_unmemoized(monkeypatch, root)
-    assert ("canonical gamma concept", "us:statutes/nested/renamed#gamma_concept") in {
-        (c.term, c.import_target) for c in after_rename
-    }
+    assert (
+        "canonical gamma concept",
+        "us:statutes/nested/renamed#canonical_gamma_concept",
+    ) in {(c.term, c.import_target) for c in after_rename}
 
 
 def test_concept_memo_sees_a_term_that_becomes_ambiguous(monkeypatch, tmp_path):
@@ -1115,48 +1116,47 @@ def test_concept_facts_keep_the_docstring_fallback():
     content = '"""The "canonical docstring concept" means the condition."""\nx: 1\n'
     with pytest.raises(yaml.YAMLError):
         yaml.safe_load(content)
-    expected_source = dependency_stubs._extract_embedded_source_text(content)
-    expected_terms = dependency_stubs._extract_defined_concept_terms_from_source(
-        expected_source
-    )
-    assert expected_source == 'The "canonical docstring concept" means the condition.'
-    assert expected_terms == ["canonical docstring concept"]
     facts = dependency_stubs._concept_file_facts(content)
-    assert facts is not None
-    assert facts.source_text == expected_source
-    assert list(facts.terms) == expected_terms
-    assert facts.principal is None
-    assert (
-        list(dependency_stubs._embedded_source_concept_terms_memoized(content))
-        == expected_terms
-    )
+    assert facts == dependency_stubs._read_concept_file_facts(content, memoized=False)
+    assert facts.source_text == 'The "canonical docstring concept" means the condition.'
+    assert facts.terms == ("canonical docstring concept",)
+    assert facts.outputs is None
 
     # A module with neither a summary nor a docstring has no source text.
     bare = "format: rulespec/v1\nrules: []\n"
     assert dependency_stubs._concept_file_facts(bare).source_text == ""
-    assert dependency_stubs._extract_embedded_source_text(bare) == ""
+    assert not dependency_stubs._read_concept_file_facts(bare, memoized=False).source_text
 
 
-def test_concept_facts_last_complete_rule_is_the_principal(monkeypatch, tmp_path):
+def test_concept_facts_keep_all_complete_outputs(monkeypatch, tmp_path):
     root = _checkout(tmp_path)
     content = (
-        _module("canonical gamma concept", "first_symbol") + "  - name: second_symbol\n"
+        _module("canonical gamma concept", "canonical_gamma_concept")
+        + "  - name: second_symbol\n"
         "    kind: derived\n"
         "    entity: Household\n"
         "    period: Month\n"
         "    dtype: Money\n"
+        "    description: Some other rule.\n"
         "  - name: incomplete_symbol\n"
         "    kind: derived\n"
     )
     (root / "statutes" / "gamma.yaml").write_text(content, encoding="utf-8")
-    expected = ("second_symbol", "Household", "Month", "Money")
-    assert dependency_stubs._extract_principal_symbol_metadata(content) == expected
-    assert dependency_stubs._concept_file_facts(content).principal == expected
+    facts = dependency_stubs._concept_file_facts(content)
+    assert facts == dependency_stubs._read_concept_file_facts(content, memoized=False)
+    assert facts.outputs == (
+        dependency_stubs._ConceptOutput(
+            "canonical_gamma_concept", "Person", "Year", "Boolean", ""
+        ),
+        dependency_stubs._ConceptOutput(
+            "second_symbol", "Household", "Month", "Money", "Some other rule."
+        ),
+    )
 
     concepts = _assert_memo_matches_unmemoized(monkeypatch, root)
     gamma = [c for c in concepts if c.term == "canonical gamma concept"]
     assert len(gamma) == 1
-    assert gamma[0].import_target.endswith("#second_symbol")
+    assert gamma[0].import_target.endswith("#canonical_gamma_concept")
 
 
 @pytest.mark.parametrize("name", ["config", "config.worktree"])
@@ -1327,19 +1327,9 @@ def test_unmemoized_parses_run_at_the_stack_depth_they_had_before_the_memos(
     _resolve(monkeypatch, root, memo=memo)
     assert {chain[:3] for chain in chains} == {
         (
-            "_extract_embedded_source_text",
-            "_build_canonical_concept_candidate",
+            "_parse_concept_module",
+            "_read_concept_file_facts",
             "resolve_canonical_concepts_from_text",
-        ),
-        (
-            "_extract_principal_symbol_metadata",
-            "_build_canonical_concept_candidate",
-            "resolve_canonical_concepts_from_text",
-        ),
-        (
-            "_extract_embedded_source_text",
-            "resolve_canonical_concepts_from_text",
-            "_resolve",
         ),
     }
 

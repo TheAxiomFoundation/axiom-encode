@@ -7870,6 +7870,7 @@ def prepare_eval_workspace(
             )
         )
         context_priorities.append((ContextPriority.FIXED, None))
+    concept_files: dict[str, EvalContextFile] = {}
     for resolved_concept in resolve_canonical_concepts_from_text(
         source_text,
         axiom_rules_path,
@@ -7881,6 +7882,13 @@ def prepare_eval_workspace(
             workspace_root=workspace_root,
             policy_root=context_corpus_root,
         )
+        # A module can define several terms. Keep every instruction but
+        # include its contents and companion test just once.
+        previous = concept_files.get(context_item.workspace_path)
+        if previous is not None:
+            previous.label = f"{previous.label}\n- {context_item.label}"
+            continue
+        concept_files[context_item.workspace_path] = context_item
         context_files.append(context_item)
         context_priorities.append((ContextPriority.FIXED, None))
         companion_item = _materialize_resolved_canonical_concept_companion_test(
@@ -8934,12 +8942,22 @@ def _materialize_resolved_canonical_concept(
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
     import_path = resolved_concept.import_target.split("#", 1)[0]
+    if resolved_concept.symbol is None:
+        instruction = (
+            "Look up which output in this file states the term. "
+            "If none does, do not import another output in its place."
+        )
+    else:
+        instruction = (
+            "For this term, import or re-export that exact canonical concept "
+            "instead of duplicating it locally."
+        )
     return EvalContextFile(
         source_path=str(source),
         workspace_path=str(relative_target),
         import_path=import_path,
         kind="canonical_concept",
-        label=resolved_concept.label,
+        label=f"{resolved_concept.label}. {instruction}",
     )
 
 
@@ -16127,7 +16145,6 @@ Do not encode such local factual predicates as `status: deferred`.
             resolved_guidance += f"""
 Resolved canonical concept files from this corpus are available below.
 {labels}
-import or re-export that exact canonical concept instead of duplicating it locally.
 """
         branch_child_naming_section = _format_branch_child_naming_guidance(
             guidance_context_files,
@@ -18533,7 +18550,11 @@ def _format_context_file_listing(
     kind = f" (kind: {item.kind})"
     context_hash = _context_file_hash(item.source_path)
     hash_detail = f"; context hash `{context_hash}`" if context_hash else ""
-    export_detail = _context_file_export_detail(item)
+    # The concept guidance lists the verified matches. Listing unrelated
+    # exports beside the same file can suggest a substitute for a missing one.
+    export_detail = (
+        "" if item.kind == "canonical_concept" else _context_file_export_detail(item)
+    )
     if abridged_target:
         return (
             f"- inspect `{item.workspace_path}`; existing target "

@@ -41,6 +41,22 @@ Issue #1189 tracks it; encodebench.org displays the board.
   Claude-family models are on the board it is not a neutral party — which is
   why it never folds into the headline.
 
+## Resolved canonical concept files
+
+Both workspace modes include the defining file when the source mentions a
+quoted term that only one other module defines. The prompt names an import
+only when exactly one rule with a name, entity, period and dtype states the
+term. It compares whole words in order, allowing a jurisdiction or recognized
+program prefix and a singular or plural final word. An otherwise opaque name
+can qualify through a description that opens with the term as its subject or
+explicitly defines it.
+
+For example, `net_investment_income` states “net investment income” and
+`net_investment_income_tax` computes a tax on it. With zero or multiple
+matches, the prompt points to the file, asks which output states the term
+and warns against substituting another output. Each term gets its own
+instruction even when several share a file.
+
 ## Running it
 
 Prerequisites (all local):
