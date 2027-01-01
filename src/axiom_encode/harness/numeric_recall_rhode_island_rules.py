@@ -16,9 +16,11 @@ a part of the RICR (``218-ricr/20/00/1``). Each rule is one closed printed form:
 
     A list keeps its demand when it shows one of these signs, also on the next page: a
     word like ``number`` or ``size`` or a phrase like ``per violation`` between the
-    letter and the ``1.``, a title that names a key of a schedule (``Prior Violations``),
-    or items that count (``1. First violation``, ``1. Person ... 2. Persons``) or that
-    repeat one sentence with other amounts.
+    letter and the ``1.``, a title that names a key of a schedule (``Prior Violations``)
+    or opens with what a schedule counts (``Persons in the Home``), items that count
+    (``1. First violation``, ``1. Person ... 2. Persons``), that open with a penalty
+    (``1. Ineligible for twelve (12) months.``) or that repeat one sentence with other
+    amounts.
 ``rhode-island-rule/section-heading``
     ``1.12 Quality Control Sanctions A.``: the number of the part, as the citation path
     names it, the number of the section, a title, and the first label of the section.
@@ -90,6 +92,11 @@ _SMALL_WORDS = frozenset(
 _COUNTS = re.compile(r"\b(?:number|size|count|how many|times)\b", re.IGNORECASE)
 # A heading that opens with what a schedule counts: ``Persons in the Home``.
 _COUNTED = re.compile(r"(?:Persons|People|Members|Months|Years)\b")
+# A key that the older rule for titles does not know: ``Co-Payment Levels``.
+_LEVEL = re.compile(r"\bLevels?\b")
+# The first word of an item of a list of penalties, whose numbers count violations:
+# ``Disqualification Periods 1. Ineligible for twelve (12) months.``.
+_DISQUALIFIES = re.compile(r"ineligib|permanent|disqualif|barred")
 _KEYED = re.compile(
     r"\b(?:by|per|for\s(?:each|every))\s(?:[a-z]+\s){0,3}(?:persons?|members?|homes?|households?"
     r"|child|children|adults?|bedrooms?|violations?|offenses?|occurrences?|months?|years?)\b",
@@ -121,19 +128,27 @@ _NUMBER = re.compile(r"[0-9]+")
 _PAGE_END = "\f"
 
 
-def _is_a_heading(title: str) -> bool:
-    """A title in title case that does not count, measure or take the number behind it."""
-
+def _is_in_title_case(title: str) -> bool:
     if len(title) > _HEADING_LENGTH:
         return False
-    from .numeric_recall_structural_labels import _TAKES_A_NUMBER
-
     words = _WORD.findall(title)
     return (
         0 < len(words) <= _HEADING_WORDS
         and all(word[0].isupper() or word in _SMALL_WORDS for word in words)
         and not re.search(r"[.:;?!]", title)
-        and not _COUNTS.search(title)
+    )
+
+
+def _is_a_heading(title: str) -> bool:
+    """A title in title case that does not count, measure or take the number behind it."""
+
+    if not _is_in_title_case(title):
+        return False
+    from .numeric_recall_structural_labels import _TAKES_A_NUMBER
+
+    words = _WORD.findall(title)
+    return (
+        not _COUNTS.search(title)
         and not _TAKES_A_NUMBER.fullmatch(words[-1])
         and not _ALSO_TAKES_A_NUMBER.fullmatch(words[-1])
     )
@@ -147,6 +162,11 @@ def _labels(text: str) -> list[re.Match[str]]:
         # Bounds in place of a slice: a wide gap is no start of the text.
         window = max(0, match.start() - 12), match.start()
         opens_a_page = text[window[0] : window[1]][-1:] in ("", _PAGE_END)
+        # `Household members: 2. The`: behind a colon only the first number is a label.
+        if match["number"] not in (None, "1") and re.search(
+            r":\s*\Z", text[window[0] : window[1]]
+        ):
+            continue
         if (
             _ITEM_END.search(text, *window) and not _ABBREVIATION.search(text, *window)
         ) or (match["section"] and opens_a_page):
@@ -206,6 +226,7 @@ def _items_are_keyed(text: str, run: list[re.Match[str]]) -> bool:
     return (
         numbered[0]
         or sum(numbered) > 1
+        or any(_DISQUALIFIES.match(item.word) for item in items)
         or len(set(sentences)) < len(sentences)
         # `a` and `as` are no forms of one word.
         or _words_agree_in_number([item.word for item in items if len(item.word) > 2])
@@ -229,8 +250,12 @@ def _list_labels(text: str, labels: list[re.Match[str]]) -> Iterator[re.Match[st
             fits = not (
                 _COUNTS.search(lead)
                 or _KEYED.search(lead)
-                or _is_a_heading(title)
-                and (_COUNTED.match(title) or _NAMES_A_SCHEDULE_KEY.search(title))
+                or _is_in_title_case(title)
+                and (
+                    _COUNTED.match(title)
+                    or _LEVEL.search(title)
+                    or _NAMES_A_SCHEDULE_KEY.search(title)
+                )
             )
             runs.append(run)
         else:

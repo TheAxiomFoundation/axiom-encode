@@ -258,14 +258,37 @@ def test_a_heading_does_not_end_in_a_word_that_takes_the_number(word):
     assert SECTION not in {rule for rule, _number in _found(source.format(word))}
 
 
-@pytest.mark.parametrize("word", ["Violations", "Tier", "Points", "Categories"])
+@pytest.mark.parametrize(
+    "word", ["Violations", "Tier", "Points", "Categories", "Level", "Levels"]
+)
 def test_a_title_that_names_a_schedule_key_is_in_front_of_no_list(word):
     item = "1. The home signs the form."
     assert _listed(f"A. {word} of Homes {item}") == []
     assert _listed(f"A. {word} of Homes: {item}") == []
     assert _listed(f"A. {word} of Homes. The office asks. {item}") == []
+    for mark in ".:":
+        assert _listed(f"A. Home {word}{mark} {item}") == []
     # A sentence is no title.
     assert _listed(f"A. The office reads the {word.lower()} it has. {item}") == ["1"]
+
+
+@pytest.mark.parametrize(
+    "word", ["Ineligible", "Ineligibility", "Permanently", "Disqualified", "Barred"]
+)
+def test_an_item_that_opens_with_a_penalty_shows_that_the_numbers_are_keys(word):
+    one = "A. Periods Out 1. Out for twelve (12) months in a row."
+    assert _listed(f"{one} 2. {word} out of the program for good.") == []
+    assert _listed(f"{one} 2. The person is {word.lower()} out for good.") == ["1", "2"]
+
+
+def test_behind_a_colon_only_the_first_number_is_a_label():
+    item = "The home signs the form."
+    assert _listed(f"A. The home does this: 1. {item} 2. It reads the form.") == [
+        "1",
+        "2",
+    ]
+    assert _listed(f"{ONE}Members of the home: 2. {item}") == ["1"]
+    assert _listed(f"{ONE}Members of the home; 2. {item}") == ["1", "2"]
 
 
 def test_a_stop_behind_pub_ends_no_repeated_sentence():
