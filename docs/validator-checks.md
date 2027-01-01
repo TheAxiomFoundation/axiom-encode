@@ -2078,15 +2078,10 @@ the words of a name, a percent sign, a comma in a number, a bracket without a si
 or a sign other than `+ - * / ( )`, or only one operation. The same goes for a clause with
 two such lines in words, or with more arithmetic beside the line.
 
-If the clause with such a line also treats one day as another ("the 31st of a month is the
-30th", "as though it applied on the 30th"), at least one case of a rule for the clause needs a
-fact with that day, as a number or in a date (`tests/boundary-unexercised`). The check asks
-only for the case. It doesn't know what the result should be.
-
 Whoever reviews the file checks by hand that each name holds the amount printed at its place,
 that the rules behind these names add no step of their own, and that each sentence on an
-amount beside the formula, such as the 31st that counts as the 30th, has its rule and the
-right result in its case, because the check asks for none of this.
+amount beside the formula, such as the 31st that counts as the 30th, has its rule and a case
+of its own with the right result, because the check asks for none of this.
 
 ## Counts of rows
 

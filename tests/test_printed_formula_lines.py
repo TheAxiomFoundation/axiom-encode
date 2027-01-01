@@ -11,11 +11,7 @@ import yaml
 
 from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import validator_pipeline as vp
-from axiom_encode.harness.printed_formula_lines import (
-    day_as_another,
-    is_day,
-    worded_formula,
-)
+from axiom_encode.harness.printed_formula_lines import worded_formula
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
 
 GENERAL = "Formula (ER07OC94.022, verified official image): X = (a * b) / c\n\n"
@@ -225,7 +221,7 @@ RIGHT = {
 }
 
 
-def findings(formulas, text=CLUB, checks=(FORMULA,), day=13):
+def findings(formulas, text=CLUB, checks=(FORMULA,)):
     facts = {"season_fee": "Money", "joining_day": "Count", "season_days": "Count"}
     unit = {"Money": {"unit": "USD"}}
     monthly = {"entity": "Household", "period": "Month"}
@@ -269,7 +265,7 @@ def findings(formulas, text=CLUB, checks=(FORMULA,), day=13):
         ],
     }
     cases = []
-    for fee, day, days in ((100, 1, 40), (200, 11, 40), (300, 21, 80), (77, day, 64)):
+    for fee, day, days in ((100, 1, 40), (200, 11, 40), (300, 21, 80), (77, 13, 64)):
         given = {"season_fee": fee, "joining_day": day, "season_days": days}
         cases.append(
             {
@@ -333,57 +329,3 @@ def test_a_file_with_one_other_formula_is_refused(wrong):
 
 def test_a_file_is_refused_if_the_text_explains_the_letters():
     assert findings(RIGHT, f"{CLUB}\n\n(c) a means the fee.") == [FORMULA] * 2
-
-
-LIMIT = "complete-source-unit:tests/boundary-unexercised"
-LAST = "someone joining on the 51st of a season is the 50th"
-AS_IF = "a member joining on the 51st is treated as though it joined on the 50th"
-
-
-@pytest.mark.parametrize(
-    ("sentence", "day"),
-    [
-        (STANDARD, 31),
-        (
-            "A household that applies on the 31st of a month will be treated as though it "
-            "applied on the 30th of the month",
-            31,
-        ),
-        (AS_IF, 51),
-        (EXACT, None),
-        ("The notice is due on the 10th of a month", None),
-        ("It is due on the 10th. The payment is the 15th", None),
-        ("on the 10th of a month, and the payment on the 15th", None),
-        ("applying on the 30th of a month is the 30th", None),
-        ("on the 10th of a month or the 12th of the next is the 15th", None),
-    ],
-)
-def test_a_day_that_counts_as_another(sentence, day):
-    assert day_as_another(sentence) == day
-
-
-def test_a_day_as_a_number_or_in_a_date():
-    assert all(is_day(value, 31) for value in (31, 31.0, "2026-10-31", "31"))
-    assert not any(is_day(value, 31) for value in (30, 131, True, "2026-10-30", None))
-    assert is_day("2026-10-02", 2) and not is_day("2026-10-12", 2)
-
-
-@pytest.mark.parametrize("sentence", [LAST, AS_IF])
-def test_one_case_has_the_day_that_counts_as_another(sentence):
-    """The check asks for the case. It doesn't ask for a rule, and it says no result."""
-    text = CLUB.replace(
-        "days the formula is", f"days, keeping in mind that {sentence}, the formula is"
-    )
-    assert text != CLUB
-    checks = FORMULA, LIMIT
-    assert findings(RIGHT, text, checks) == [LIMIT]
-    assert findings(RIGHT, text, checks, day=51) == []
-    assert findings(RIGHT, CLUB, checks) == []
-
-
-def test_the_day_is_asked_for_only_beside_such_a_line():
-    text = CLUB.replace(
-        "days the formula is", f"days, keeping in mind that {LAST}, the formula is"
-    )
-    sentence = text.replace("Formula (AB1", "The formula (AB1")
-    assert LIMIT not in findings(RIGHT, sentence, (FORMULA, LIMIT))
