@@ -55177,6 +55177,11 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
         value_name = str(value_rule.get("name") or "").strip()
         if not value_name:
             continue
+        delegation = _delegation_of_a_setting(
+            setting_target.target, None, policy_repo_path=policy_repo_path
+        )
+        if delegation is None:
+            continue
         target_symbol = setting_target.target.rsplit("#", 1)[-1]
         relation_stem = target_symbol.removesuffix("_state_option")
         if target_kind == "derived" and _rulespec_rule_kind(value_rule) == "parameter":
@@ -55206,11 +55211,7 @@ def _try_repair_generated_delegated_policy_settings_for_apply(
                 "target": setting_target.target,
                 "authority": "state",
                 "value": f"{target_anchor}#{value_name}",
-                "basis": {
-                    "delegation": _delegation_of_a_setting(
-                        setting_target.target, policy_repo_path=policy_repo_path
-                    ),
-                },
+                "basis": {"delegation": delegation},
             },
         }
         source = value_rule.get("source")
@@ -55693,6 +55694,16 @@ def _repair_delegated_setting_relation_targets(
         )
         if target_rule is None or not _is_executable_rulespec_rule(target_rule):
             continue
+        basis = source_relation.get("basis")
+        if not isinstance(basis, dict):
+            basis = {}
+        delegation = _delegation_of_a_setting(
+            setting_target.target,
+            basis.get("delegation"),
+            policy_repo_path=policy_repo_path,
+        )
+        if delegation is None:
+            continue
         target_kind = _rulespec_rule_kind(target_rule)
         target_symbol = setting_target.target.rsplit("#", 1)[-1]
         relation_stem = target_symbol.removesuffix("_state_option")
@@ -55714,13 +55725,7 @@ def _repair_delegated_setting_relation_targets(
                     repaired.append(wrapper_name)
         source_relation["target"] = setting_target.target
         source_relation["authority"] = "state"
-        basis = source_relation.get("basis")
-        if not isinstance(basis, dict):
-            basis = {}
-            source_relation["basis"] = basis
-        basis["delegation"] = _delegation_of_a_setting(
-            setting_target.target, policy_repo_path=policy_repo_path
-        )
+        source_relation["basis"] = basis | {"delegation": delegation}
         relation_name = str(rule.get("name") or f"sets_{relation_stem}").strip()
         if relation_name:
             repaired.append(relation_name)
@@ -55729,38 +55734,117 @@ def _repair_delegated_setting_relation_targets(
     return wrapper_additions, repaired
 
 
-def _delegation_of_a_setting(target: str, *, policy_repo_path: Path | None) -> str:
-    """The record that leaves this allowance to the State.
+def _delegated_places(
+    module_or_record: object, *, policy_repo_path: Path | None
+) -> dict[str, list[str | None]]:
+    """What each ``delegates`` record of this file leaves to the State.
 
-    That is the ``delegates`` record which the federal file has for exactly this target.
-    A file without one has a single record for all utility allowances.
+    Nothing for a file that isn't there or can't be read.
     """
 
-    return _source_relation_delegation_basis_for_target(
-        target, policy_repo_path=policy_repo_path
-    ) or ("us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation")
+    ref = _normalize_source_relation_target_ref(module_or_record)
+    module = ref.partition("#")[0] if ref else ""
+    if not module or policy_repo_path is None:
+        return {}
+    file = _rulespec_file_for_absolute_module_ref(
+        module, policy_repo_path=policy_repo_path
+    )
+    try:
+        payload = yaml.safe_load(file.read_text()) if file else None
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    rules = payload.get("rules") if isinstance(payload, dict) else None
+    places: dict[str, list[str | None]] = {}
+    for rule in rules if isinstance(rules, list) else ():
+        relation = rule.get("source_relation") if isinstance(rule, dict) else None
+        if not isinstance(relation, dict):
+            continue
+        kind = str(relation.get("type") or "").strip().lower()
+        name = str(rule.get("name") or "").strip()
+        if kind == "delegates" and name:
+            places.setdefault(f"{module}#{name}", []).append(
+                _normalize_source_relation_target_ref(relation.get("target"))
+            )
+    return places
+
+
+def _only_delegation_of(target: str, *, policy_repo_path: Path | None) -> str | None:
+    """The one record of the target's own file that delegates exactly this target."""
+
+    place = _normalize_source_relation_target_ref(target)
+    records = _delegated_places(target, policy_repo_path=policy_repo_path)
+    found = [
+        record for record, places in records.items() for one in places if one == place
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _delegates_exactly(
+    record: object, target: str, *, policy_repo_path: Path | None
+) -> bool:
+    """Whether this record leaves exactly this target to the State, whatever its name."""
+
+    place = _normalize_source_relation_target_ref(target)
+    records = _delegated_places(record, policy_repo_path=policy_repo_path)
+    name = _normalize_source_relation_target_ref(record) or ""
+    return records.get(name) == [place]
+
+
+#: A federal file without a record for each utility allowance has this one for all of
+#: them. It delegates what the three come to.
+_ALL_UTILITY_ALLOWANCES = (
+    "us:regulations/7-cfr/273/9#snap_state_standard_utility_allowance_delegation",
+    "us:regulations/7-cfr/273/9#snap_utility_allowance_for_shelter_costs",
+)
+
+
+def _delegation_of_a_setting(
+    target: str, written: object, *, policy_repo_path: Path | None
+) -> str | None:
+    """The record that leaves this allowance to the State.
+
+    What is ``written`` stays if it is such a record. None if the federal file has no
+    record for this allowance, or several: then nobody invents one.
+    """
+
+    if isinstance(written, str) and _delegates_exactly(
+        written, target, policy_repo_path=policy_repo_path
+    ):
+        return written
+    if found := _only_delegation_of(target, policy_repo_path=policy_repo_path):
+        return found
+    record, place = _ALL_UTILITY_ALLOWANCES
+    records = _delegated_places(target, policy_repo_path=policy_repo_path)
+    delegated = [one for places in records.values() for one in places]
+    of_its_own = any(
+        _normalize_source_relation_target_ref(setting.target) in delegated
+        for setting in _SNAP_UTILITY_ALLOWANCE_SETTING_TARGETS
+    )
+    return record if records.get(record) == [place] and not of_its_own else None
 
 
 def _correct_the_delegation_of_a_setting(
     rule: dict[str, Any], target: str, *, policy_repo_path: Path | None
 ) -> str | None:
-    """Name the federal file's record for this target where a page names another one.
+    """Name the record for this allowance if the page names one for another, or none.
 
+    A record that leaves exactly this allowance to the State stays, whatever its name.
     Returns the name of the changed rule.
     """
 
-    record = _source_relation_delegation_basis_for_target(
-        target, policy_repo_path=policy_repo_path
-    )
-    source_relation = rule.get("source_relation")
-    if record is None or not isinstance(source_relation, dict):
+    relation = rule.get("source_relation")
+    if not isinstance(relation, dict):
         return None
-    basis = source_relation.get("basis")
-    if not isinstance(basis, dict):
-        basis = source_relation["basis"] = {}
-    if _normalize_source_relation_target_ref(basis.get("delegation")) == record:
+    basis = relation.get("basis")
+    written = basis.get("delegation") if isinstance(basis, dict) else None
+    if _delegates_exactly(written, target, policy_repo_path=policy_repo_path):
         return None
-    basis["delegation"] = record
+    record = _only_delegation_of(target, policy_repo_path=policy_repo_path)
+    if record is None:
+        return None
+    relation["basis"] = (basis if isinstance(basis, dict) else {}) | {
+        "delegation": record
+    }
     return str(rule.get("name") or target)
 
 
