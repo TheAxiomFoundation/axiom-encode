@@ -1,3 +1,8 @@
+## 0.2.2593
+
+- Give Codex the long time limits from 2,500 characters of source and findings (#3531)
+- Let the local runner pass a list of required imports per unit (#3533)
+
 ## 0.2.2592
 
 - Compare a new module's inputs list with its compiled inputs (#3512)
