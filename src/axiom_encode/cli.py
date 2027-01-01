@@ -45702,7 +45702,7 @@ def _rulespec_imports_reach(
     while waiting:
         current = waiting.pop()
         try:
-            payload = yaml.safe_load(
+            payload = _safe_load_unique_keys(
                 (policy_checkout_path / current).read_text(encoding="utf-8")
             )
         except FileNotFoundError:

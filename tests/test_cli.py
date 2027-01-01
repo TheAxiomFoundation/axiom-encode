@@ -58803,6 +58803,7 @@ def test_a_country_module_that_imports_another_jurisdiction_is_refused(
         "imports:\n- amount: us-az:policies/des/block-4#amount\n",
         "imports:\n- us-az:policies/des//block-4#amount\n",
         "imports: us-az:policies/des//block-4#amount\n",
+        "imports:\n- us-az:policies/des/block-4#amount\nimports:\n",
     ],
 )
 def test_a_country_module_with_unreadable_imports_is_refused(tmp_path: Path, imports):
