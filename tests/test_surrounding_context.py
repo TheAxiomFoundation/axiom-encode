@@ -934,7 +934,7 @@ def test_the_reviewer_context_says_which_defect_blocks():
     assert "Surrounding context" not in GENERALIST_REVIEWER_PROMPT
 
 
-def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
+def test_the_reviewer_asks_if_a_name_fits_the_case_of_another_item():
     """One item's output name must not promise the result of the whole list."""
 
     items = sc.SurroundingContext(
@@ -946,19 +946,6 @@ def test_an_item_gets_the_naming_rule_and_the_reviewer_its_question():
         )
     )
     for context in (items, block):
-        encoder = " ".join(sc.encoder_guidance(context).split())
-        for words in (
-            "Name each output for what this unit alone decides",
-            "Name what the unit's rule covers, not a wider class",
-            "no other shown item covers a part of the class",
-            "Then each name says its route",
-            "the words before it follow this rule",
-            "together with the lead-in that it completes, and add no other fact",
-            "Do not list every condition in the name",
-            "One item of a definition does not",
-            "A name that another rule of this prompt tells you to keep",
-        ):
-            assert encoder.count(words) == 1, words
         reviewer = sc.reviewer_guidance(context)
         point = reviewer[reviewer.index("- Name of one item.") :]
         # The shared template calls naming issues non-blocking; this point says
@@ -1044,10 +1031,9 @@ def test_the_reviewer_gets_the_names_that_a_check_keeps(monkeypatch):
         ),
     ],
 )
-def test_no_shown_text_gives_no_naming_rule(context):
+def test_no_shown_text_gives_no_question_on_names(context):
     """Without another item in view there is no case to test the name with."""
 
-    assert "Name each output" not in sc.encoder_guidance(context)
     assert "Name of one item" not in sc.reviewer_guidance(context)
 
 
