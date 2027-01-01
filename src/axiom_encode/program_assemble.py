@@ -142,7 +142,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import chain
@@ -2090,6 +2090,30 @@ def _not_filled(fact: Fact, inputs: Mapping[str, Rule]) -> str | None:
     )
 
 
+def _left_out(
+    slot_map: SlotMap,
+    asked: Collection[str],
+    elsewhere: Mapping[str, Sequence[tuple[str, str]]],
+) -> Iterator[Refusal]:
+    """Each fact that a page outside the pool works out: a program asks for no result.
+
+    Federal pages count, and those of the program's own State. The request may leave
+    such a result open on purpose: ``unfilled`` names it, the page and the reason.
+    """
+
+    state = slot_map.program.partition("/")[0]
+    own = {state, state.partition("-")[0]}
+    on_purpose = {(item.slot, item.unit) for item in slot_map.unfilled if item.note}
+    for name in sorted(asked):
+        for page, does in elsewhere.get(name, ()):
+            if does == WORKS_IT_OUT and page.partition(":")[0] in own:
+                if (name, page) not in on_purpose:
+                    why = f"it is asked as a fact, and {page} works it out: take that "
+                    why += "page into the pool, or name the fact under unfilled, with "
+                    why += "that page as its unit and a note on why it stays open"
+                    yield Refusal(name, "open", why)
+
+
 def _open_names(
     outputs: Sequence[str],
     result: Walk,
@@ -2189,7 +2213,7 @@ def assemble(
     modules: Mapping[str, Module],
     facts: Mapping[str, Fact] | None = None,
     lists: Mapping[str, StatedList] | None = None,
-    elsewhere: Mapping[str, Sequence[str]] | None = None,
+    elsewhere: Mapping[str, Sequence[tuple[str, str]]] | None = None,
     years: Years | None = None,
 ) -> Assembly:
     for root in slot_map.roots:
@@ -2291,6 +2315,7 @@ def assemble(
     )
     refusals.extend(_name_bindings(modules, final))
     facts = facts or {}
+    refusals.extend(_left_out(slot_map, final.slots.keys() & facts, elsewhere or {}))
     # Joined years are read as the one rule that the engine gets.
     loaded = [final.loaded.modules[target] for target in closure]
     refusals.extend(_filters_of_one_name(loaded))
@@ -2385,7 +2410,7 @@ def assemble(
         ]
         + [
             f"{name} is asked as a fact, and outside the slot map's pool "
-            f"{' and '.join(found)}"
+            f"{' and '.join(f'{page} {does}' for page, does in found)}"
             for name in sorted(final.slots)
             if (found := (elsewhere or {}).get(name))
         ]
@@ -3127,12 +3152,15 @@ def _program_of(slot_map: str) -> str:
 
 
 _JURISDICTION = re.compile(r"[a-z]{2}(-[a-z0-9]+)*")
+#: What a page outside the pool has to do with a fact.
+WORKS_IT_OUT = "works it out"
 
 
 def _worked_out_elsewhere(
     root: Path, names: Iterable[str], modules: Collection[str]
-) -> dict[str, list[str]]:
-    """What the files that ``modules`` doesn't have say about each of ``names``.
+) -> dict[str, list[tuple[str, str]]]:
+    """(file, what it does) for each of ``names`` that a file works out which
+    ``modules`` doesn't have.
 
     Such a file is no part of the program. One that can't be read is named and
     stops nothing.
@@ -3143,7 +3171,7 @@ def _worked_out_elsewhere(
         return {}
     words = "|".join(re.escape(name) for name in sorted(wanted)).encode()
     defines = re.compile(rb"\bname:\s*[\"']?(" + words + rb")\b")
-    found: dict[str, list[str]] = {}
+    found: dict[str, list[tuple[str, str]]] = {}
     for base in sorted(root.iterdir()):
         if not _JURISDICTION.fullmatch(base.name) or not base.is_dir():
             continue
@@ -3161,14 +3189,16 @@ def _worked_out_elsewhere(
             if not named:
                 continue
             try:
-                rules = _read_module(root, path, target, {}).value_rules()
+                module = _read_module(root, path, target, {})
             except (AssembleError, RecursionError, ValueError):
-                says = f"{target} can't be read, so it may work it out"
+                says = "can't be read, so it may work it out"
             else:
-                named &= {rule.name for rule in rules}
-                says = f"{target} works it out"
+                named &= {rule.name for rule in module.value_rules()}
+                says = WORKS_IT_OUT
+                if module.kind == "composition":
+                    says += ", and is a composition written by hand"
             for name in sorted(named):
-                found.setdefault(name, []).append(says)
+                found.setdefault(name, []).append((target, says))
     return found
 
 
@@ -3178,7 +3208,7 @@ def _load_inputs(
     dict[str, Module],
     dict[str, Fact],
     dict[str, StatedList],
-    dict[str, list[str]],
+    dict[str, list[tuple[str, str]]],
     Years,
 ]:
     """The modules, the facts and lists, who else works out a fact, and the years."""
@@ -3187,8 +3217,8 @@ def _load_inputs(
     named = sorted({*slot_map.pool, *slot_map.report_unread})
     modules = index_modules(root, sorted({*named, *years.modules()}))
     facts = load_facts(root)
-    # A declared year is read for the join. That puts it into nobody's pool.
-    pool = {target for target in modules if _target_matches(target, named)}
+    # A file that is read for the join or the report isn't in the pool for that.
+    pool = {target for target in modules if _target_matches(target, slot_map.pool)}
     elsewhere = _worked_out_elsewhere(root, facts, pool)
     return modules, facts, load_lists(root), elsewhere, years
 

@@ -9,18 +9,23 @@ never looks. The change that brings the program moves the request to its place,
 * it doesn't wait any more, and
 * the program is what ``programs assemble`` writes from it.
 
+Main's last change of a request may be undone: the one from before stands there again,
+and the later one may wait again. The program is written again all the same.
+
 Whatever a program rests on is on main first: rules, facts, lists of people and yearly
 series. So the script reads main's files, and the change may hold nothing else
-(``beside``). The commits of the composer and the engine are main's too.
+(``beside``), but for a waiver that main has approved already (``waiver_begins``). The
+commits of the composer and the engine are main's too.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import tempfile
 import tomllib
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,10 +33,24 @@ import yaml
 
 from axiom_encode import program_assemble
 from axiom_encode.program_build import load_means
-from axiom_encode.program_check.change import Change, CheckError, Commit, git
+from axiom_encode.program_check.change import (
+    REGULAR,
+    Change,
+    CheckError,
+    Commit,
+    git,
+)
+from axiom_encode.toolchain import parse_rulespec_toolchain_bytes
+from axiom_encode.validation_waivers import (
+    DEFAULT_WAIVER_PATH,
+    corpus_release_repin_transition_issues,
+    load_validation_waivers_bytes,
+)
 
 REQUESTS = f"{program_assemble.SLOT_MAPS_ROOT}/"
 WAITING = f"{REQUESTS}waiting/"
+#: The list of waivers, and the file that holds its sha256.
+WAIVERS = (DEFAULT_WAIVER_PATH, ".axiom/toolchain.toml")
 #: Where main names the tools, and the key of each.
 PINS = "/".join(program_assemble.WORKFLOW_TOOLCHAIN)
 TOOLS = {
@@ -96,7 +115,7 @@ def not_as_it_waited(change: Change, program: str, request: str) -> str | None:
         return f"{request} is the request of another program"
     if program not in change.after.entries:
         return f"there is no such program yet, so its request waits at {waits}"
-    if content == change.before.read(request):
+    if content == change.before.read(request) or change.undone(request):
         return None
     if content != change.before.read(waits):
         return f"its request {request} doesn't wait on main, at {waits}"
@@ -107,12 +126,48 @@ def not_as_it_waited(change: Change, program: str, request: str) -> str | None:
 
 def beside(change: Change, its_own: Collection[str]) -> list[str]:
     """What a change with a program of the composer may not hold: anything that isn't
-    ``its_own``, but for a text (``.md``). The script hasn't seen it, or it judges."""
+    ``its_own``, but for a text (``.md``) and a waiver that begins. The script hasn't
+    seen it, or it judges."""
+    known = {*its_own, *(WAIVERS if waiver_begins(change) else ())}
     return [
         path
         for path in change.changed
-        if path not in its_own and not path.endswith(".md")
+        if path not in known and not path.endswith(".md")
     ]
+
+
+def waiver_begins(change: Change) -> bool:
+    """Whether the change does to the list of waivers only what main has approved.
+
+    A record that main has as ``pending`` becomes the active one, or an entry without
+    such a record goes. ``.axiom/toolchain.toml`` has the new list's sha256 and is
+    otherwise the same.
+    """
+    modes = [change.after.entries.get(path, (None,))[0] for path in WAIVERS]
+    olds, news = (
+        [commit.read(path) for path in WAIVERS]
+        for commit in (change.before, change.after)
+    )
+    if modes != [REGULAR] * 2 or None in olds:
+        return False
+    try:
+        stated = parse_rulespec_toolchain_bytes(olds[1], root=Path())
+        before = load_validation_waivers_bytes(
+            olds[0], allow_expired=True, require_paths=False
+        )
+        after = load_validation_waivers_bytes(news[0], require_paths=False)
+    except (ValueError, RecursionError):
+        return False
+    old, new = stated.validation_waiver_set_sha256, hashlib.sha256(news[0]).hexdigest()
+    fits = olds[1].replace(old.encode(), new.encode()) == news[1]
+    return fits and not corpus_release_repin_transition_issues(before, after)
+
+
+def artifact(program: object) -> tuple[str, str]:
+    """What the build names a program's artifact after: the first and the last part of
+    ``program``, as in ``us-xx/snap``."""
+    parts = [part for part in str(program).split("/") if part] or [""]
+    return parts[0], parts[-1]
 
 
 def pins(commit: Commit) -> dict[str, str]:
@@ -151,32 +206,29 @@ class Writer:
                 "a change ahead of this one moves the composer or the engine, so no "
                 "program can be written again before it's merged"
             )
-        waiting = [places(change.after.read(r) or b"")[1] for r in requests.values()]
-        commit = change.settled([*requests, *requests.values(), *waiting])
+        commit = change.settled([*requests, *requests.values()])
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve() / self.repository
             hooks = ("-c", "core.hooksPath=/dev/null")
             tree = ("worktree", "add", "--quiet", "--detach", str(root), commit)
             git(change.root, *hooks, *tree)
             try:
-                yield from self._asked(root, change.before.name, requests)
+                yield from self._asked(root, change, requests)
             finally:
                 git(change.root, "worktree", "remove", "--force", str(root))
 
     def _asked(
-        self, root: Path, before: str, requests: Mapping[str, str]
-    ) -> Sequence[tuple[str, str]]:
+        self, root: Path, change: Change, requests: Mapping[str, str]
+    ) -> Iterator[tuple[str, str]]:
         options = argparse.Namespace(composer=self.composer, engine=self.engine)
         try:
             verifier = program_assemble._apply_verifier(self.public_key or "")
             means = load_means(options)
-            records = program_assemble._base_records(root, before)
         except (OSError, ValueError) as error:
             raise CheckError(f"no program can be written again: {error}") from error
-        return [
-            (program, why)
-            for program, request in requests.items()
-            for why in program_assemble.check_one(
-                root, root / request, verifier, means, records, pinned=False
-            )[0]
-        ]
+        for program, request in requests.items():
+            why, report = program_assemble.check_one(
+                root, root / request, verifier, means, pinned=False
+            )
+            yield from ((program, one) for one in why)
+            change.notes += [f"{program}: {note}" for note in report.get("notes", ())]

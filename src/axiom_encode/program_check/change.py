@@ -137,6 +137,15 @@ class Change:
             for commit in git(self.root, *log).decode().split()
         )
 
+    def undone(self, *paths: str) -> bool:
+        """Whether these files are again what they were together before main's last
+        change of one of them."""
+        entries = self.after.entries
+        now = {path: entries[path] for path in paths if path in entries}
+        log = ("log", "--first-parent", "-n", "1", "--format=%P", self.before.name)
+        parents = git(self.root, *log, "--", *paths).decode().split()
+        return bool(parents) and Commit(self.root, parents[0]).only(paths) == now
+
     def last_with(self, path: str) -> Commit | None:
         """Main just before it lost this file; None if it never had it."""
         log = ("log", "--first-parent", "-n", "1", "--format=%H", self.before.name)

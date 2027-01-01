@@ -511,7 +511,8 @@ def test_a_declared_year_outside_the_pool_can_work_a_fact_out(
 ) -> None:
     program.file("root", _usd("out", "asked + 1"))
     program.file("table-one", _since(_usd("asked", "12"), *FIRST))
-    program.map(pool=[f"{MANUAL}/root"])
+    left = {"slot": "asked", "unit": f"{MANUAL}/table-one", "note": "on purpose"}
+    program.map(pool=[f"{MANUAL}/root"], unfilled=[left])
     note = (
         "asked is asked as a fact, and outside the slot map's pool "
         f"{MANUAL}/table-one works it out"

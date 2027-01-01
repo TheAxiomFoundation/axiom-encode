@@ -5,6 +5,10 @@ A made-up State with signed pages, and a stand-in for the composer and the engin
 
 from __future__ import annotations
 
+import hashlib
+import shutil
+import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -15,7 +19,7 @@ from axiom_encode.program_check import __main__ as command
 from axiom_encode.program_check import composed
 from axiom_encode.program_check.change import CheckError, changes
 from tests.eval_evidence_fixtures import TEST_APPLY_PUBLIC_KEY_B64
-from tests.program_check_repo import RulesRepo
+from tests.program_check_repo import YEARS, YEARS_SCRIPT, RulesRepo
 from tests.program_stand_in import stand_in, without_the_tools  # noqa: F401
 from tests.test_program_assemble import _slot_map, _tree
 from tests.test_program_assemble_check import (
@@ -72,6 +76,15 @@ class Repo(RulesRepo):
             for step in steps
             for point in command.refusals(step, key, self.writer)
         ]
+
+    def write_again(self, request: str) -> str:
+        """What the script writes from this request and the files that are here."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder, "rulespec-us")
+            shutil.copytree(self.root, root, ignore=shutil.ignore_patterns(".git"))
+            slots = Path(folder, "slots.yaml")
+            slots.write_text(request)
+            return _commit_generated(root, slots).decode()
 
     @property
     def built(self) -> dict[str, str | None]:
@@ -238,6 +251,253 @@ def test_a_program_that_stood_there_before_is_written_again_too(repo) -> None:
     assert "are needed to write it again" in one(repo.refused(repo.built))
 
 
+# --- main's last change is undone ---------------------------------------------------
+
+OLDER = PROGRAM_FILE.replace("fy-2026", "fy-2025")
+BY_HAND = "program: us-xx/snap\noutputs: [x]\n"
+
+
+def test_the_whole_change_may_be_taken_back(repo) -> None:
+    """The new program takes the place of one by hand, and the way back is open, also
+    when main has moved on."""
+    repo.write({OLDER: BY_HAND})
+    repo.commit("a program by hand")
+    assert repo.refused({**repo.built, OLDER: None}) == []
+    repo.land()
+    repo.refused({"README.md": "Main is a step further.\n"})
+    repo.land()
+    back = {PROGRAM_FILE: None, STANDS: None, WAITS: repo.request, OLDER: BY_HAND}
+    assert repo.refused(back) == []
+
+
+def test_a_program_by_hand_comes_back_to_the_same_place(repo) -> None:
+    repo.write({PROGRAM_FILE: BY_HAND})
+    repo.commit("a program by hand")
+    assert repo.refused(repo.built) == []
+    repo.land()
+    repo.refused({"README.md": "Main is a step further.\n"})
+    repo.land()
+    back = {PROGRAM_FILE: BY_HAND, STANDS: None}
+    # Not with its request, and not in another form.
+    assert repo.refused({PROGRAM_FILE: BY_HAND})
+    repo.again()
+    said = one(repo.refused({**back, PROGRAM_FILE: f"{BY_HAND}# more\n"}))
+    assert said.endswith("is gone, or no ordinary file")
+    repo.again()
+    assert repo.refused(back) == []
+    # Only main's last change is undone. What stood there before that is over.
+    repo.git("switch", "-q", "main")
+    repo.write({PROGRAM_FILE: f"{repo.program}# by hand\n"})
+    repo.commit("one more change of main")
+    assert one(repo.refused(back)) == said
+
+
+def test_an_older_request_comes_back_with_its_program(repo) -> None:
+    repo.refused(repo.built)
+    repo.land()
+    later = f"{repo.request}# later\n"
+    repo.refused({WAITS: later})
+    repo.land()
+    written = repo.write_again(later)
+    assert repo.refused({WAITS: None, STANDS: later, PROGRAM_FILE: written}) == []
+    repo.land()
+    back = {STANDS: repo.request, PROGRAM_FILE: repo.program}
+    assert repo.refused({**back, WAITS: later}) == []
+    repo.again()
+    assert repo.refused(back) == []
+    # The program is written again all the same.
+    repo.again()
+    said = one(repo.refused({**back, PROGRAM_FILE: f"{repo.program}# more\n"}))
+    assert "the committed bytes differ" in said
+    # A request that never stood there, or stood there before that, has to wait.
+    repo.again()
+    said = one(repo.refused({**back, STANDS: f"{repo.request}# more\n"}))
+    assert said.endswith(f"its request {STANDS} doesn't wait on main, at {WAITS}")
+
+
+def test_what_main_had_from_the_start_was_not_changed(repo) -> None:
+    repo.git("checkout", "-q", "--orphan", "alone")
+    repo.write({STANDS: repo.request, PROGRAM_FILE: repo.program})
+    repo.commit("the first commit")
+    repo.git("branch", "-M", "main")
+    said = one(repo.refused({STANDS: f"{repo.request}# more\n"}))
+    assert said.endswith(f"its request {STANDS} doesn't wait on main, at {WAITS}")
+
+
+# --- a waiver that begins -----------------------------------------------------------
+
+GAPS, TOOLCHAIN = "known-validation-gaps.yaml", ".axiom/toolchain.toml"
+GAP = "us-xx/policies/agency/manual/payments.yaml"
+
+
+def _record(state: str, sign: str, days: int = 30) -> str:
+    until = date.today() + timedelta(days=days)
+    return (
+        f'    {state}:\n      fingerprint: "sha256:{sign * 64}"\n'
+        '      owner: "@Owner"\n      issue: '
+        '"https://github.com/TheAxiomFoundation/rulespec-us/issues/1"\n'
+        f'      expires: "{until}"\n'
+    )
+
+
+def _gaps(*records: str, other: str = _record("active", "9")) -> str:
+    entry = f'  "{GAP}":\n{"".join(records)}' if records else ""
+    return f'validate_failures:\n  "us/policies/other.yaml":\n{other}{entry}'
+
+
+def _toolchain(gaps: str, release: str = "one", more: str = "") -> str:
+    digest = hashlib.sha256(gaps.encode()).hexdigest()
+    return (
+        f'[toolchain]\naxiom_corpus_release = "{release}"\n'
+        f'axiom_corpus_release_content_sha256 = "{"c" * 64}"\n'
+        f'validation_waiver_set_sha256 = "{digest}"\n{more}'
+    )
+
+
+def _waivers(gaps: str, **more: str) -> dict[str, str]:
+    return {GAPS: gaps, TOOLCHAIN: _toolchain(gaps, **more)}
+
+
+APPROVED = _gaps(_record("active", "1"), _record("pending", "2"))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (APPROVED, _gaps(_record("active", "2"))),
+        (_gaps(_record("pending", "2")), _gaps(_record("active", "2"))),
+        (_gaps(_record("active", "1")), _gaps()),
+    ],
+)
+def test_a_waiver_that_main_has_approved_begins_with_the_program(
+    repo, before, after
+) -> None:
+    repo.write(_waivers(before))
+    repo.commit("waivers")
+    assert repo.refused({**repo.built, **_waivers(after)}) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "left"),
+    [
+        (_waivers(_gaps(_record("active", "3"))), (TOOLCHAIN, GAPS)),
+        (_waivers(_gaps()), (TOOLCHAIN, GAPS)),
+        (_waivers(_gaps(_record("active", "2"), other="")), (TOOLCHAIN, GAPS)),
+        (_waivers(_gaps(_record("active", "2")), release="two"), (TOOLCHAIN, GAPS)),
+        (_waivers(_gaps(_record("active", "2")), more="# x\n"), (TOOLCHAIN, GAPS)),
+        (_waivers("- no list\n"), (TOOLCHAIN, GAPS)),
+        ({GAPS: _gaps(_record("active", "2"))}, (GAPS,)),
+        ({TOOLCHAIN: _toolchain("x")}, (TOOLCHAIN,)),
+        ({**_waivers(_gaps(_record("active", "2"))), "x.yaml": "{}\n"}, ("x.yaml",)),
+    ],
+)
+def test_no_other_change_of_the_waivers_comes_with_the_program(
+    repo, change, left
+) -> None:
+    repo.write(_waivers(APPROVED))
+    repo.commit("waivers")
+    said = one(repo.refused({**repo.built, **change}))
+    assert said.startswith(f"{PROGRAM_FILE}: {', '.join(left)} can't change together")
+
+
+def test_an_expired_or_executable_list_does_not_come_with_it(repo) -> None:
+    late = _gaps(_record("active", "1"), _record("pending", "2", days=0))
+    repo.write(_waivers(late))
+    repo.commit("waivers")
+    begins = _waivers(_gaps(_record("active", "2", days=0)))
+    assert "can't change together" in one(repo.refused({**repo.built, **begins}))
+    repo.git("switch", "-q", "main")
+    repo.write(_waivers(APPROVED))
+    repo.commit("waivers")
+    repo.git("switch", "-q", "--detach")
+    repo.write({**repo.built, **_waivers(_gaps(_record("active", "2")))})
+    (repo.root / GAPS).chmod(0o755)
+    assert "can't change together" in one(repo.refused())
+
+
+# --- more than one program ----------------------------------------------------------
+
+RELIEF = PROGRAM_FILE.replace("/snap/", "/relief/")
+
+
+@pytest.mark.parametrize("name", ["us-xx/snap", "us-xx/food/snap"])
+def test_no_two_programs_have_one_name(repo, name) -> None:
+    repo.write({OLDER: BY_HAND.replace("us-xx/snap", name)})
+    repo.commit("a program by hand")
+    said = one(repo.refused(repo.built))
+    assert said.startswith(f"{PROGRAM_FILE}: {OLDER} has the same name (us-xx/snap)")
+    repo.again()
+    assert repo.refused({**repo.built, OLDER: None}) == []
+    # Two parts make the name.
+    repo.git("switch", "-q", "main")
+    repo.write({OLDER: BY_HAND.replace("us-xx/snap", "us-xx/snap/relief")})
+    repo.commit("another program by hand")
+    assert repo.refused(repo.built) == []
+
+
+def _two(repo: Repo) -> dict[str, str | None]:
+    """A change with a second program, whose request waits on main too."""
+    request = repo.request.replace("us-xx/snap", "us-xx/relief")
+    waits = WAITS.replace("/snap/", "/relief/")
+    repo.write({waits: request})
+    repo.commit("another request")
+    stands = STANDS.replace("/snap/", "/relief/")
+    return {waits: None, stands: request, RELIEF: repo.write_again(request)}
+
+
+def test_each_of_two_programs_is_written_again(repo) -> None:
+    second = _two(repo)
+    assert repo.refused({**repo.built, **second}) == []
+    for changed in (PROGRAM_FILE, RELIEF):
+        repo.again()
+        both = {**repo.built, **second}
+        said = one(repo.refused({**both, changed: f"{both[changed]}# more\n"}))
+        assert said.startswith(f"{changed}: the committed bytes differ")
+
+
+@pytest.mark.parametrize("path", [PROGRAM_FILE, STANDS])
+def test_an_executable_program_or_request_is_refused(repo, path) -> None:
+    repo.git("switch", "-q", "--detach")
+    repo.write(repo.built)
+    (repo.root / path).chmod(0o755)
+    assert "ordinary file" in one(repo.refused())
+
+
+def test_the_script_for_later_years_has_nothing_against_it(repo) -> None:
+    """That script refuses every program that it didn't write itself."""
+    record = ".axiom/program-years/us-zz/relief/fy-2026.json"
+    repo.write({YEARS_SCRIPT: YEARS, record: '{"amounts": null}'})
+    repo.commit("the script and a record")
+    assert repo.refused(repo.built) == []
+    repo.again()
+    (said,) = repo.refused({OLDER: BY_HAND})
+    assert said == f"{OLDER}: no record"
+
+
+# --- what the request leaves out ----------------------------------------------------
+
+
+def test_what_the_script_has_to_say_is_a_note(repo) -> None:
+    note = (
+        "rent_paid is asked as a fact, and outside the slot map's pool "
+        "us-xy:regulations/part works it out"
+    )
+    repo.write({"us-xy/regulations/part.yaml": "rules:\n  - name: rent_paid\n"})
+    repo.commit("a page of another State")
+    repo.refused(repo.built)
+    [step] = changes(repo.root, repo.merged(), "refs/heads/main")
+    assert command.refusals(step, TEST_APPLY_PUBLIC_KEY_B64, WRITER) == []
+    assert step.notes == [f"{PROGRAM_FILE}: {note}"]
+
+
+def test_a_result_that_the_request_leaves_out_is_refused(repo) -> None:
+    repo.write({"us/regulations/part.yaml": "rules:\n  - name: rent_paid\n"})
+    repo.commit("a federal page")
+    said, *_ = repo.refused(repo.built)
+    assert said.startswith(f"{PROGRAM_FILE}: refused open rent_paid: ")
+    assert "us:regulations/part works it out" in said
+
+
 def test_a_page_without_a_signature_refuses_the_program(repo) -> None:
     for record in (repo.root / ".axiom/encoding-manifests").rglob("*.json"):
         record.unlink()
@@ -299,6 +559,45 @@ def test_a_script_that_cannot_run_refuses(repo, change) -> None:
     assert len(repo.git("worktree", "list").splitlines()) == 1
 
 
+# --- the command --------------------------------------------------------------------
+
+
+def _command(repo: Repo, head: str, *more: str) -> int:
+    line = ["--repo", str(repo.root), "--head", head, "--main-ref", "refs/heads/main"]
+    return command.main([*line, *more])
+
+
+SHELL = ("--composer", "/bin/sh", "--engine", "/bin/sh")
+
+
+def test_the_command_gives_the_script_its_tools(repo, monkeypatch, capsys) -> None:
+    monkeypatch.setenv(command.KEY, TEST_APPLY_PUBLIC_KEY_B64)
+    repo.write({"us-xy/regulations/part.yaml": "rules:\n  - name: rent_paid\n"})
+    repo.commit("a page of another State")
+    repo.refused(repo.built)
+    head = repo.merged()
+    assert _command(repo, head, *SHELL, "--repository", "rulespec-us") == 0
+    said = capsys.readouterr().out
+    title = "::notice title=Program files::"
+    assert f"{title}{PROGRAM_FILE}: rent_paid is asked as a fact" in said
+    # Each tool, the name of the repository and the key are needed.
+    for fewer in (SHELL[:2], SHELL[2:]):
+        assert _command(repo, head, *fewer, "--repository", "rulespec-us") == 1
+        assert "are needed to write it again" in capsys.readouterr().err
+    names = []
+    monkeypatch.setattr(
+        command.composed.Writer,
+        "differences",
+        lambda self, *_: names.append(self.repository) or iter(()),
+    )
+    assert _command(repo, head, *SHELL) == 0
+    assert names == [repo.root.name]
+    monkeypatch.undo()
+    monkeypatch.delenv(command.KEY, raising=False)
+    assert _command(repo, head, *SHELL, "--repository", "rulespec-us") == 1
+    assert "no program can be written again: " in capsys.readouterr().err
+
+
 # --- the commits of the tools ------------------------------------------------------
 
 
@@ -318,6 +617,17 @@ def test_main_names_the_tools(repo, capsys) -> None:
     # A request that only waits, or another file, needs none.
     assert _pins(repo, {WAITS: f"{repo.request}# more\n", "README.md": "x"}) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_a_program_anywhere_in_the_queue_needs_the_tools(repo, capsys) -> None:
+    for place in range(3):
+        repo.git("switch", "-q", "-C", "queue", "main")
+        for step in range(3):
+            files = repo.built if step == place else {f"{step}.md": "x\n"}
+            repo.write(files)
+            head = repo.commit(f"step {step}")
+        assert _command(repo, head, "--pins") == 0
+        assert capsys.readouterr().out.startswith("composer=")
 
 
 @pytest.mark.parametrize(

@@ -5,7 +5,8 @@ under ``.axiom/program-years/``. The two are one unit. A changed unit passes if
 
 * it is gone,
 * it stood on main like this before, file and record together, at the same path (that
-  isn't enough for a program of the composer),
+  isn't enough for a program of the composer; where one stands now, only main's last
+  change may be undone),
 * it is a tariff chapter and main's generator writes the same bytes,
 * it has a request of the composer, and the script writes the same bytes from main's
   files (``composed``), or
@@ -16,10 +17,10 @@ declared yearly series, asks whether every record still fits the rule files, and
 refuses a program that changes together with the script or its tests. A record that
 doesn't fit on main already is a note, unless the change touches what it is about.
 
-Everything else is refused, also a new program without a request. No program file may
-stand in another folder, whatever its
-name, and no symlink or submodule may come in anywhere, because a path could then
-lead around this. A request has two places, both by the program that it names: where it
+Everything else is refused, also a new program without a request, and one that has the
+name of another program. No program file may stand in another folder, whatever its name,
+and no symlink or submodule may come in anywhere, because a path could then lead around
+this. A request has two places, both by the program that it names: where it
 waits, and where it stands beside its program.
 
 A test that a page marks as a requirement (``metadata.requirement``) may not drop out
@@ -110,6 +111,7 @@ def problems(change: Change, writer: composed.Writer | None = None) -> list[str]
                 asked.append(unit)
         except CheckError as error:
             found.append(f"{unit}: {error}")
+    found += _taken_names(change, requests)
     known = _own(changed) | elsewhere.keys()
     if requests and (others := composed.beside(change, known)):
         found.append(
@@ -121,6 +123,27 @@ def problems(change: Change, writer: composed.Writer | None = None) -> list[str]
     if requests and not found:
         found += _written_again(change, requests, writer)
     return [*found, *_later_years(change, asked, allowed)]
+
+
+def _taken_names(change: Change, requests: Iterable[str]) -> Iterator[str]:
+    """Two programs of one name stop the build of every program."""
+    if not requests:
+        return
+    files = [p for p in change.after.entries if is_program_path(p) and is_yaml(p)]
+    change.after.fetch(files)
+    names = {}
+    for path in files:
+        document = _document(change.after, path)
+        if isinstance(document, dict) and "program" in document:
+            names[path] = composed.artifact(document["program"])
+    for program in requests:
+        for other, name in names.items():
+            if other != program and name == names.get(program):
+                yield (
+                    f"{program}: {other} has the same name ({'/'.join(name)}), and the "
+                    "build makes one artifact for each name. The older one goes in the "
+                    "same change"
+                )
 
 
 def _own(paths: Iterable[str]) -> set[str]:
@@ -177,7 +200,9 @@ def _gone_or_as_before(
 ) -> bool:
     if files[0] not in change.after.entries:
         return not any(path in change.after.entries for path in (*files, request))
-    return request is None and change.stood_on_main(*files)
+    if request is None:
+        return change.stood_on_main(*files)
+    return request not in change.after.entries and change.undone(*files, request)
 
 
 def _chapter(change: Change, program: str) -> str | None:
@@ -198,8 +223,10 @@ def _refusal(change: Change, program: str, request: str | None) -> str | None:
     entries = [change.after.entries.get(path) for path in (program, record)]
     if entries[0] is None:
         return f"the program is gone, so its record {record} has to go too"
-    if any(entry and entry.mode != REGULAR for entry in entries):
-        return "a program file and its record are ordinary files (mode 100644)"
+    asked = change.after.entries.get(request) if request else None
+    if any(entry and entry.mode != REGULAR for entry in (*entries, asked)):
+        why = "a program file, its record and its request"
+        return f"{why} are ordinary files (mode 100644)"
     if request and entries[1]:
         return f"it has a request, so the script for later years has no {record}"
     return None
@@ -231,7 +258,7 @@ def _later_years(change: Change, asked: list[str], allowed: list[str]) -> list[s
     for point in found:
         # Main has this already, and it names no file of the change.
         if point in known and not any(path in point for path in touched):
-            change.notes.append(point)
+            change.notes.append(f"On main already: {point}")
         else:
             refused.append(point)
     return refused

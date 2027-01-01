@@ -290,6 +290,12 @@ def test_a_count_in_a_relation_of_somebody_else_is_refused(program: Program) -> 
 
 # --- a fact that a page works out -----------------------------------------------------
 
+LEFT_OPEN = {
+    "slot": "asked",
+    "unit": "us-xx:regulations/part",
+    "note": "the page has other names for now",
+}
+
 
 def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
     program: Program, capsys
@@ -308,6 +314,13 @@ def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
         "asked is asked as a fact, and outside the slot map's pool "
         "us-xx:regulations/part works it out"
     )
+    [refused] = program.reasons()
+    assert refused == (
+        "open asked: it is asked as a fact, and us-xx:regulations/part works it out: "
+        "take that page into the pool, or name the fact under unfilled, with that page "
+        "as its unit and a note on why it stays open"
+    )
+    program.map(unfilled=[LEFT_OPEN])
     result = program.assemble()
     assert result.refusals == []
     assert result.report["notes"] == [note]
@@ -322,6 +335,75 @@ def test_a_page_outside_the_pool_that_works_a_fact_out_is_named(
     ]
     assert pa.run_programs([*argv, "--dry-run"]) == 0
     assert f"note: {note}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("page", "left", "refused"),
+    [
+        ("us:regulations/part", [], True),
+        ("us-xx:statutes/part", [], True),
+        # Another State's page doesn't work it out for this one.
+        ("us-xy:regulations/part", [], False),
+        ("us:regulations/part", [LEFT_OPEN], True),
+        ("us:regulations/part", [LEFT_OPEN | {"unit": "us:regulations/part"}], False),
+        ("us-xx:regulations/part", [LEFT_OPEN | {"slot": "pay"}], True),
+        (
+            "us-xx:regulations/part",
+            [{k: v for k, v in LEFT_OPEN.items() if k != "note"}],
+            True,
+        ),
+    ],
+)
+def test_a_result_is_asked_only_if_the_request_leaves_it_open(
+    program: Program, page: str, left: list[dict], refused: bool
+) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    away = program.root / f"{page.replace(':', '/')}.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("rules:\n  - name: asked\n")
+    program.map(unfilled=left)
+    result = program.assemble()
+    assert [one.slot for one in result.refusals if one.op == "open"] == (
+        ["asked"] if refused else []
+    )
+    assert f"{page} works it out" in result.report["notes"][0]
+
+
+def test_each_page_that_works_it_out_is_named(program: Program) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    for name in ("one", "two"):
+        away = program.root / f"us/regulations/{name}.yaml"
+        away.parent.mkdir(parents=True, exist_ok=True)
+        away.write_text("rules:\n  - name: asked\n")
+    program.map(unfilled=[LEFT_OPEN | {"unit": "us:regulations/one"}])
+    [refused] = [one for one in program.reasons() if one.startswith("open ")]
+    assert "us:regulations/two works it out" in refused
+    [note] = program.assemble().report["notes"]
+    both = "us:regulations/one works it out and us:regulations/two works it out"
+    assert note.endswith(both)
+
+
+def test_a_page_that_is_only_read_for_the_report_is_outside_the_pool(
+    program: Program,
+) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    away = program.root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("rules:\n  - name: asked\n")
+    program.map(report_unread=["us-xx:regulations"])
+    assert any("regulations/part works it out" in one for one in program.reasons())
+
+
+def test_a_composition_by_hand_is_no_page_to_load(program: Program) -> None:
+    program.file("root", _usd("out", "asked + 1"))
+    program.map()
+    away = program.root / "us-xx/regulations/part.yaml"
+    away.parent.mkdir(parents=True)
+    away.write_text("module:\n  kind: composition\nrules:\n  - name: asked\n")
+    result = program.assemble()
+    assert result.refusals == []
+    [note] = result.report["notes"]
+    assert note.endswith("works it out, and is a composition written by hand")
 
 
 def test_an_unreadable_file_outside_the_pool_stops_nothing(program: Program) -> None:

@@ -527,14 +527,14 @@ def test_check_all_names_every_file_that_it_does_not_check(
 
 def test_check_all_prints_the_notes_of_each_program(tmp_path: Path, capsys) -> None:
     root = _check_all_tree(tmp_path)
-    away = root / "us-xx/regulations/part.yaml"
+    away = root / "us-xy/regulations/part.yaml"
     away.parent.mkdir(parents=True)
     away.write_text("rules:\n  - name: rent_paid\n")
     argv = ["assemble", *TOOLS, "--root", str(root), "--check-all", *KEY]
     assert pa.run_programs(argv) == 0
     assert (
         f"{SLOT_MAP_FILE}: note: rent_paid is asked as a fact, and outside the slot "
-        "map's pool us-xx:regulations/part works it out"
+        "map's pool us-xy:regulations/part works it out"
     ) in capsys.readouterr().out.splitlines()
 
 

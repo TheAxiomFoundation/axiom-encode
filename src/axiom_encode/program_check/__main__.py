@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
             found += refusals(change, os.environ.get(KEY), _writer(args))
             for note in change.notes:
                 said = " ".join(note.split())
-                print(f"::notice title=Program files::On main already: {said}")
+                print(f"::notice title=Program files::{said}")
     except CheckError as error:
         print(
             f"This change can't be checked, so it is refused: {error}", file=sys.stderr
