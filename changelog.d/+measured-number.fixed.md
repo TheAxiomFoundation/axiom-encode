@@ -1,0 +1,1 @@
+Source-text numeric extraction no longer takes a number with its unit of measure for the target of a reference: "chapter 17 and 24 months", "WITHIN 30 DAYS" and "TANF 60-month limit" now state 24, 30 and 60, for numeric recall and for numeric grounding. "HB 1234", "sections 12 and 14" and "MS 5610 MONTH" stay references.

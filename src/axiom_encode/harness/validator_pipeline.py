@@ -2915,6 +2915,27 @@ _SYNTHETIC_STATEWIDE_ALLOWANCE_RESTATEMENT_PATTERN = re.compile(
 # a complete word for both "percentage" and the per cent variants.
 _PERCENT_WORD_PATTERN = r"(?:per\s*cent(?:um)?\b|percent(?=age\b))"
 
+# A number with its unit of measure is a value, not the target of a reference:
+# "chapter 17 and 24 months", "WITHIN 30 DAYS", "TANF 60-month", "AGE 12-17 months". A
+# bare number of four digits counts dollars only; before another unit it is a label or a
+# year ("MS 5610 MONTH OF APPLICATION", "FY 2024 months"). "Percentage" is no unit, but
+# the start of a title ("CMS 506 Percentage of discharges"). The unit stands in the same
+# paragraph. The first end of a range has two digits at most, so that "NRS 422.5 or 30
+# days" is no range. An en dash joins the two ends only with spaces around it. A year is
+# no amount ("FY 2024 dollars").
+_UNIT_SPACE_PATTERN = r"(?:(?![^\S\n]*\n[^\S\n]*\n)\s+|-)"
+_MEASURED_TIME_PATTERN = (
+    r"(?:(?:calendar|business|working|work|consecutive|full)"
+    rf"{_UNIT_SPACE_PATTERN})?(?:minute|hour|day|week|month|year)s?\b"
+)
+_MEASURED_NUMBER_PATTERN = (
+    r"(?i:(?:\d{1,2}(?:\.\d)?(?:\s*(?:to|or|-)\s*|\s+\u2013\s+))?(?:"
+    r"\d{1,3}(?:,\d{3})*(?:\.\d+)?"
+    rf"{_UNIT_SPACE_PATTERN}(?:{_MEASURED_TIME_PATTERN}|per\s*cent(?:um)?\b)|"
+    rf"(?!(?:19|20)\d\d{_UNIT_SPACE_PATTERN})\d[\d,]{{0,12}}(?:\.\d+)?"
+    rf"{_UNIT_SPACE_PATTERN}(?:dollar|cent)s?\b))"
+)
+
 _SOURCE_REFERENCE_TARGET_PATTERN = (
     r"(?:(?:\([A-Za-z0-9ivxlcdmIVXLCDM]+\))+|"
     r"\d+[A-Za-z./-]*(?:\([^)]+\))*(?=$|[\s,.;:])"
@@ -2924,16 +2945,21 @@ _SOURCE_REFERENCE_TARGET_PATTERN = (
 _SOURCE_REFERENCE_SEPARATOR_PATTERN = r"(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
 _SOURCE_REFERENCE_SEQUENCE_PATTERN = (
     rf"{_SOURCE_REFERENCE_TARGET_PATTERN}"
-    rf"(?:\s*{_SOURCE_REFERENCE_SEPARATOR_PATTERN}{_SOURCE_REFERENCE_TARGET_PATTERN})*"
+    rf"(?:\s*{_SOURCE_REFERENCE_SEPARATOR_PATTERN}(?!{_MEASURED_NUMBER_PATTERN})"
+    rf"{_SOURCE_REFERENCE_TARGET_PATTERN})*"
+)
+_SOURCE_REFERENCE_RANGE_PATTERN = (
+    rf"{_SOURCE_REFERENCE_SEQUENCE_PATTERN}"
+    rf"(?:\s+to\s+(?!{_MEASURED_NUMBER_PATTERN}){_SOURCE_REFERENCE_SEQUENCE_PATTERN})?"
 )
 _SOURCE_REFERENCE_PATTERNS = (
     re.compile(
         r"\b(?:section|sections|paragraph|paragraphs|regulation|regulations|part|parts|chapter|chapters|schedule|schedules|article|articles|subparagraph|subparagraphs|sub-paragraph|sub-paragraphs|subsection|subsections)\s+"
-        rf"{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
+        rf"{_SOURCE_REFERENCE_RANGE_PATTERN}",
         re.IGNORECASE,
     ),
     re.compile(
-        rf"\b(?:column|columns)\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN}(?:\s+to\s+{_SOURCE_REFERENCE_SEQUENCE_PATTERN})?",
+        rf"\b(?:column|columns)\s+{_SOURCE_REFERENCE_RANGE_PATTERN}",
         re.IGNORECASE,
     ),
     re.compile(
@@ -2958,7 +2984,10 @@ _SOURCE_REFERENCE_PATTERNS = (
         # must survive for numeric grounding, so currency codes are
         # excluded from the reference pattern.
         r"\b(?!(?:FRW|RWF|GHS|GHP|NGN|UGX|ZMW|ETB|USD|EUR|GBP|CAD|AUD|CHF|"
-        r"KES|TZS|XAF|XOF|ZAR)\b)[A-Z]{2,6}[ \t]+\d+(?:\.\d+)*(?:\([^)]+\))*",
+        r"KES|TZS|XAF|XOF|ZAR)\b)"
+        rf"(?:(?:PAGE|LINE|ITEM|TABLE)[ \t]+|"
+        rf"[A-Z]{{2,6}}[ \t]+(?!{_MEASURED_NUMBER_PATTERN}))"
+        r"\d+(?:\.\d+)*(?:\([^)]+\))*",
     ),
     re.compile(r"\b(?:Act|Order|Regulations?)\s+\d{4}\b"),
 )
@@ -9228,7 +9257,7 @@ _ENGLISH_STRUCTURAL_REFERENCE_PATTERN = re.compile(
     r"\b(?:articles?|sections?|secs?\.?|subsections?|paragraphs?|"
     r"regs?\.?|regulations?)"
     r"\s+\d+(?:\.\d+)*(?:\s*(?:,|and|through|to|[-–—])\s*"
-    r"\d+(?:\.\d+)*)*",
+    rf"(?!{_MEASURED_NUMBER_PATTERN})\d+(?:\.\d+)*)*",
     re.IGNORECASE,
 )
 _ENGLISH_STRUCTURAL_DIGIT_LABEL_PATTERN = re.compile(
