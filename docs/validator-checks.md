@@ -278,17 +278,19 @@ their old bytes.
 
 On a validation retry, `encode` checks the selected draft's RuleSpec and
 companion tests separately. The next prompt names each file that cannot serve
-as a base, explains why and asks for that file in full. If the try fails, the
-replacement request in the feedback names the same file.
+as a base, explains why and asks for that file in full. A replacement request
+does not count as a finding against a repaired file.
 
-For example, if the RuleSpec has a YAML error, the encoder takes the new
-RuleSpec as written. A test case sent under an existing name replaces that
-whole case. Omitted cases stay, even if the answer omits the test file.
+If the RuleSpec has a YAML error, a duplicate key in an interpretation or
+malformed `module.proof_validation`, the encoder takes the new RuleSpec as
+written. Sending a case under an existing name replaces that whole case.
+Omitted cases stay, even if the answer omits the test file.
 To remove a case, send just its `name` and `repair_remove: true`. If only
 the tests are unusable, send all tests and the encoder restores omitted
 named items from the RuleSpec. When both files are usable, both overlays
 run as before. When neither is usable, the encoder keeps the answer for
-another try and refuses this one. It never recovers pieces of a broken file.
+another try and names both files in the refusal. It never recovers pieces
+of a broken file.
 
 ### What a failed try leaves on this machine
 

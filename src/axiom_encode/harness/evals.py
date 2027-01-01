@@ -14393,13 +14393,6 @@ def _run_single_eval_once(
     )
     if overlay_validation_issue is not None and validation_error is None:
         validation_error = "Generated RuleSpec failed CI validation"
-    if (
-        validation_error
-        and metrics is not None
-        and replacement_feedback
-        and replacement_feedback not in metrics.ci_issues
-    ):
-        metrics.ci_issues.append(replacement_feedback)
     outcome = _eval_result_outcome(
         response,
         wrote_artifact=wrote_artifact,
@@ -25474,6 +25467,9 @@ def _repair_overlay_candidate_base_issue(
 
 def _repair_overlay_rulespec_issue(rulespec: str) -> str | None:
     try:
+        # Check the original text before loading can discard duplicate keys.
+        if find_interpretation_yaml_issues(rulespec):
+            return "preserved repair overlay RuleSpec has invalid interpretation syntax"
         preserved = yaml.safe_load(rulespec)
     except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
         return f"preserved repair overlay RuleSpec must be valid UTF-8 YAML: {exc}"
@@ -25509,6 +25505,14 @@ def _repair_overlay_rulespec_issue(rulespec: str) -> str | None:
 
     module = preserved.get("module")
     if isinstance(module, dict):
+        proof = module.get("proof_validation", {})
+        if not isinstance(proof, dict) or (
+            "required" in proof and type(proof["required"]) is not bool
+        ):
+            return (
+                "preserved repair overlay module.proof_validation must be a mapping "
+                "with a Boolean required value"
+            )
         deferred_outputs = module.get("deferred_outputs", [])
         if not isinstance(deferred_outputs, list):
             return "preserved repair overlay deferred outputs must be a list"
@@ -25552,19 +25556,9 @@ def _preserve_repair_proof_requirement(
 ) -> tuple[str, ...]:
     """Keep an integrity-bound strict-proof requirement through partial repairs."""
     retained_module = preserved.get("module")
-    if (
-        not isinstance(retained_module, dict)
-        or "proof_validation" not in retained_module
-    ):
+    if not isinstance(retained_module, dict):
         return ()
-    retained_proof = retained_module["proof_validation"]
-    if not isinstance(retained_proof, dict) or (
-        "required" in retained_proof and type(retained_proof["required"]) is not bool
-    ):
-        raise _PreservedRepairOverlayError(
-            "preserved repair module.proof_validation must be a mapping with a Boolean required value"
-        )
-    if retained_proof.get("required") is not True:
+    if retained_module.get("proof_validation", {}).get("required") is not True:
         return ()
 
     module = generated.get("module", {})
@@ -26433,17 +26427,6 @@ def _overlay_validation_retry_candidate(
     ``repair_starts`` gets each start that such an answer moved, now or before.
     """
 
-    try:
-        preserved_interpretation_issues = find_interpretation_yaml_issues(
-            candidate.rulespec
-        )
-    except (yaml.YAMLError, RecursionError):
-        preserved_interpretation_issues = []
-    if preserved_interpretation_issues:
-        raise _PreservedRepairOverlayError(
-            "preserved repair overlay has invalid interpretation syntax: "
-            + "; ".join(preserved_interpretation_issues)
-        )
     strict = require_whole_base or keep_omitted or candidate.context_role != "rejected"
     if strict and (issue := _repair_overlay_candidate_base_issue(candidate)):
         raise _PreservedRepairOverlayError(issue)

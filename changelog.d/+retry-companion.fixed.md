@@ -1,1 +1,1 @@
-A validation retry now keeps usable companion tests when the prior RuleSpec is malformed, and keeps usable rules when the tests are malformed. The prompt and failure feedback name each file that needs a complete replacement.
+A validation retry keeps usable companion tests when the RuleSpec is malformed, and keeps usable rules when the tests are malformed. The next prompt asks for a full replacement only for files that are still unusable in the selected draft.
