@@ -3804,6 +3804,20 @@ def _nz_formula_heading_spans(
     return frozenset(m.span("word") for m in headings)
 
 
+def _without_nz_formula_headings(
+    branch: SourceStructureBranch,
+) -> SourceStructureBranch:
+    """Leave out the whole line of each heading that counts a printed formula."""
+
+    marks = branch.publisher_spans
+    text = branch.text
+    for start, _end in sorted(
+        _local_nz_spans(branch, marks, _nz_formula_heading_spans(marks)), reverse=True
+    ):
+        text = text[:start] + text[start:].partition("\n")[2]
+    return branch if text == branch.text else replace(branch, text=text)
+
+
 # How often `_publisher_recall_view` may read one body. A reading shows one more
 # place of a percentage, week or year value whose earlier places are excused.
 _PUBLISHER_RECALL_READINGS = 12
@@ -42001,9 +42015,14 @@ def _formula_execution_matches_source_branch(
         ):
             return False
     nz = marked_nz_row(corpus_citation_path, branch.publisher_spans, text=source_text)
+    below_heading = _without_nz_formula_headings(branch)
     printed_text = _without_manual_typography_operators(
         authoritative_numeric_recall_text(
-            _without_proven_running_header_line(operation_text)
+            _without_proven_running_header_line(
+                operation_text
+                if projection is not None or below_heading is branch
+                else below_heading.computation_text
+            )
         )
     )
     if not _formula_has_printed_arithmetic_shape(
@@ -42020,17 +42039,19 @@ def _formula_execution_matches_source_branch(
     # Only its exact position in this reading can leave the operand check.
     if (
         nz
-        and printed_text == branch.text
+        and branch.text.endswith(printed_text)
         and "zero" in printed_text
         and (division := _nz_printed_division(printed_text))
         and division.conditional_zero is not None
         and _whole_printed_formula(printed_text) is None
     ):
+        # Only the line of a counted heading can stand before this reading.
+        shift = len(branch.text) - len(printed_text)
         numeric_branch = replace(
             numeric_branch,
             structural_numeric_spans=(
                 *numeric_branch.structural_numeric_spans,
-                division.conditional_zero,
+                tuple(shift + position for position in division.conditional_zero),
             ),
         )
     artifact_operations = _formula_ast_operation_kinds(

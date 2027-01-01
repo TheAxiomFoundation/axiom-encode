@@ -2354,13 +2354,15 @@ parenthesis in its own place.
 
 **Numbered formula headings.** Number recall and the formula check set aside
 the ordinal in “First formula” or “Second formula: attributed interest” when
-the headings count every subsection that prints a formula. Each heading
+the headings count every subsection that prints a formula with an operation
+sign, directly below its number or after one introductory line. Each heading
 occupies a line, with optional words after a colon. The next line holds
 the subsection label alone. The headings start at “First” and run in order
 through “Second” and any further formulas, without gaps or repeats. Each
 must lead to its own printed expression. Only the ordinal at that position
 is set aside. A number in the rest of the heading keeps its value, as does
-“first” in “the first formula applies”.
+“first” in “the first formula applies”. The comparison with the printed
+formula reads the text below the heading line.
 
 **Printed division.** A whole printed formula uses the comparison of names,
 values and operations. When that reader cannot parse the formula, the

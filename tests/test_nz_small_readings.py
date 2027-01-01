@@ -1387,3 +1387,86 @@ def test_formula_heading_recall_of_fourth():
         extract_numeric_occurrences=EXTRACT,
     )
     assert [n.raw for n in kept if n.raw.lower() == "fourth"] == ["fourth"]
+
+
+COUNTED_FORMULAS = (
+    "First formula: joint income\n3\nFor the purposes of subsection (2), the amount "
+    "is calculated using the formula—\n(own share + joint share) × (income − costs).\n"
+    "Second formula: joint share\n5\nThe amount is calculated using the formula—\n"
+    "(child share − parent share) ÷ people."
+)
+
+
+@pytest.mark.parametrize(
+    "heading,rule,expected",
+    [
+        ("First", "(own_share + joint_share) * (income - costs)", True),
+        ("First", "(own + joint) * (earnings - deductions)", True),
+        ("First", "(own_share - joint_share) * (income - costs)", False),
+        ("First", "(own_share + joint_share) * (income + costs)", False),
+        ("First", "(own_share - joint_share) * (income + costs)", False),
+        ("First", "own_share + joint_share * (income - costs)", False),
+        ("First", "own_share * (income - costs)", False),
+        ("First", "(own_share + joint_share) * income", False),
+        ("Second", "(child_share - parent_share) / people", True),
+        ("Second", "(child_share + parent_share) / people", False),
+        ("Second", "(parent_share - child_share) / people", False),
+        ("Second", "people / (child_share - parent_share)", False),
+        ("Second", "child_share / people", False),
+    ],
+)
+def test_formula_below_a_counted_heading(heading, rule, expected):
+    text = COUNTED_FORMULAS
+    marks = marked(text, MB4, heading, "heading")
+    middle = text.index("Second formula")
+    start, end = (0, middle - 1) if heading == "First" else (middle, len(text))
+    branch = sc.SourceStructureBranch(
+        (),
+        "formula-clause",
+        "amount",
+        text[start:end],
+        start,
+        end,
+        publisher_spans=marks,
+    )
+    assert (
+        sc._formula_execution_matches_source_branch(
+            sc._FormulaExecution((), rule, None, False, {}),
+            # The label of the subsection is no operand.
+            replace(branch, text=re.sub(r"\n[35]\n", "\n \n", branch.text)),
+            interval=None,
+            formula_environment={},
+            source_text=text,
+            corpus_citation_path=MB4,
+            extract_numeric_occurrences=GROUND,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize("formula,expected", [(RIGHT, True), (WRONG, False)])
+def test_conditional_zero_below_a_counted_heading(formula, expected):
+    first = (
+        "First formula\n3\nThe area is calculated using the formula—\n"
+        "a × (1 − ((b + c + d) ÷ e))\nwhere—\nb\nis,—\ni\nif no area is let, zero;"
+    )
+    text = first + "\n" + SECOND_FORMULA
+    marks = marked(text, MB4, "First", "heading")
+    assert len(sc._nz_formula_heading_spans(marks)) == 2
+    branch = sc.SourceStructureBranch(
+        (), "formula-clause", "area", first, 0, len(first), publisher_spans=marks
+    )
+    assert (
+        sc._formula_execution_matches_source_branch(
+            sc._FormulaExecution((), formula, None, False, {}),
+            replace(branch, text=first.replace("\n3\n", "\n \n")),
+            interval=None,
+            formula_environment={},
+            source_text=text,
+            corpus_citation_path=MB4,
+            extract_numeric_occurrences=GROUND,
+            numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        )
+        is expected
+    )
