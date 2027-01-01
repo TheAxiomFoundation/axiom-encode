@@ -16570,6 +16570,77 @@ rules:
         assert len(calls) == 2
         assert self._MISSING_IMPORT in str(calls[1]["validation_retry_feedback"])
 
+    def test_a_broken_model_call_keeps_its_own_failure(self, capsys, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        result = self._required_import_draft(args, imports="")
+        result.success = False
+        result.error = "codex exited with status 1"
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 1
+        assert "required_import_issue" not in capsys.readouterr().out
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["primary_error"] == "codex exited with status 1"
+        assert result.metrics.ci_issues == []
+
+    def test_an_apply_refused_without_a_cause_keeps_the_standalone_finding(
+        self, tmp_path
+    ):
+        args = self._make_args(tmp_path, sync=False, apply=True)
+        result = self._required_import_draft(args, imports="")
+        result.success = False
+        result.error = "Generated RuleSpec failed compile validation"
+        result.metrics.compile_pass = False
+        result.metrics.compile_issues = ["the real compile cause"]
+
+        _run, exit_code = self._encode_with_required_import(
+            args, [result], overlay=(False, [], {})
+        )
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["apply_error"].startswith("standalone_failed: ")
+        failures = json.dumps(outcome["validation_failures"])
+        assert "the real compile cause" in failures
+        assert self._MISSING_IMPORT in failures
+
+    @pytest.mark.parametrize(
+        ("imports", "kept"),
+        [("", False), ("imports:\n- us:statutes/99/2#amount\n", True)],
+    )
+    def test_a_repair_candidate_without_the_import_goes_to_the_model(
+        self, tmp_path, imports, kept
+    ):
+        from axiom_encode import cli as cli_module
+        from axiom_encode.harness.evals import ValidationRetryCandidate
+
+        args = self._make_args(tmp_path, sync=False)
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((tmp_path / "2.yaml",), (self._REQUIRED_IMPORT,)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval", side_effect=RuntimeError("stop")
+            ) as run,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+            pytest.raises(RuntimeError, match="stop"),
+        ):
+            cli_module._run_encode_attempt(
+                args,
+                model="test-model",
+                initial_retry_candidate=ValidationRetryCandidate(
+                    f"format: rulespec/v1\n{imports}rules: []\n", "[]\n"
+                ),
+            )
+        assert run.call_args.kwargs["accept_valid_retry_candidate"] is kept
+
     def test_an_apply_refused_for_another_cause_names_the_import_too(self, tmp_path):
         args = self._make_args(tmp_path, sync=False, apply=True)
         result = self._required_import_draft(args, imports="")

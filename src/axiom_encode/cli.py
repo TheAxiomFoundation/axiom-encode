@@ -45748,15 +45748,20 @@ def _resolve_required_import_rulespec_paths(
 
 
 def _required_generated_import_issues(
-    rulespec_path: Path,
+    rulespec: Path | str,
     required_import_targets: Sequence[str],
 ) -> list[str]:
-    """Require at least one direct symbol import from every required module."""
+    """Require at least one direct symbol import from every required module.
+
+    ``rulespec`` is the file of the module, or its text.
+    """
 
     if not required_import_targets:
         return []
     try:
-        payload = yaml.safe_load(rulespec_path.read_text(encoding="utf-8"))
+        if isinstance(rulespec, Path):
+            rulespec = rulespec.read_text(encoding="utf-8")
+        payload = yaml.safe_load(rulespec)
     except Exception as exc:  # noqa: BLE001 - a draft may not be valid YAML yet
         # The type only: the text can hold a machine path or lines of the draft.
         return [f"cannot inspect generated required imports: {type(exc).__name__}"]
@@ -45782,12 +45787,13 @@ def _fail_draft_without_required_imports(
     The issue joins the CI issues of the draft, so the summary, the outcome, the
     exit code and the feedback of the next try treat it as any other failed
     check. A run with ``--apply`` checks the bytes that its repairs leave
-    instead. A draft that failed already keeps its error, and a gate-clean unit
-    that encodes nothing keeps its own outcome, which is no pass either.
+    instead. A draft that failed validation keeps its error. Any other failure
+    stays as it is: a broken model call, or a unit that encodes nothing, which
+    is no pass either.
     """
 
     output_file = str(getattr(result, "output_file", "") or "")
-    if not output_file or _encode_result_non_computational(result) is not None:
+    if not output_file or not _can_attempt_apply(result):
         return
     issues = _required_generated_import_issues(
         Path(output_file), required_import_targets
@@ -49995,6 +50001,10 @@ def _run_encode_attempt(
             and not prior_attempts
             and getattr(args, "repair_candidate_tests_only", False) is not True
             and not generate_from_repair_candidate
+            # Kept as it is, a candidate without a required import fails again.
+            and not _required_generated_import_issues(
+                initial_retry_candidate.rulespec, required_import_targets
+            )
         ),
         **(
             {"generate_from_candidate": initial_retry_candidate}
@@ -52728,14 +52738,17 @@ def _run_encode_attempt(
                     else f"standalone_failed: {result.error or 'validation failed'}"
                 )
                 # Last, so the next try hears of a missing required import
-                # beside the cause that refused this one.
-                apply_issues = [
-                    *apply_issues,
-                    *_required_generated_import_issues(
-                        Path(str(getattr(result, "output_file", "") or "")),
-                        required_import_targets,
-                    ),
-                ]
+                # beside the cause that refused this one. An overlay that names
+                # no cause leaves it to the standalone findings.
+                missing_imports = _required_generated_import_issues(
+                    Path(str(getattr(result, "output_file", "") or "")),
+                    required_import_targets,
+                )
+                if missing_imports:
+                    apply_issues = [
+                        *(apply_issues or full_validation_issues),
+                        *missing_imports,
+                    ]
                 full_validation_issues = _full_validation_issue_list(apply_issues)
                 retry_validation_issues = _finite_validation_retry_issue_snapshot(
                     apply_issues
