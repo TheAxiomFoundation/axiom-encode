@@ -2474,10 +2474,12 @@ _NOUN_PHRASE_START = re.compile(
     r"\A(?:effective|beginning|starting|commencing)\Z", re.IGNORECASE
 )
 # A value noun phrase that opens its clause, then a start word and the day, inside a
-# clause: "Standard Deduction amounts as of 10/1/2026 are ...", "Income limits
+# clause: "Standard Deduction amounts as of 10/1/2026 are $209", "Income limits
 # effective October 1, 2026 are shown below". The phrase has at most three words,
-# no verb, and ends in a noun of an amount; behind the day the clause ends or a form
-# of "be" or "apply" follows.
+# no verb, ends in a noun of an amount, and opens with no possessive or older rule
+# (:data:`_OWNED_OR_OLDER_LEAD`). Behind the day the clause ends, or a colon
+# follows, or "is", "are" or "will be" with an amount, a percent, a number, a
+# colon, "shown below", "listed below" or "as follows".
 _VALUE_NOUN_LAST = re.compile(
     r"\b(?i:amounts?|standards?|rates?|limits?|allotments?|deductions?|incomes?"
     r"|allowances?|levels?|thresholds?)\s+\Z"
@@ -2487,8 +2489,14 @@ _VALUE_START = re.compile(
 )
 _VALUE_BEHIND_DAY = re.compile(
     r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z)"
-    r"|,?\s*(?:is|are|will\s+be|becomes?|appl(?:y|ies))\b)",
+    r"|,?\s*(?:is|are|will\s+be)\s*(?::|\$\s?\d|\d"
+    r"|(?:shown|listed)\s+below\b|as\s+follows\b))",
     re.IGNORECASE,
+)
+# A lead that opens with a possessive or an older rule names a value of one case or
+# of the past: "His income as of June 1, 1997", "Old limits effective 1/1/2010".
+_OWNED_OR_OLDER_LEAD = re.compile(
+    r"\A\s*(?i:his|her|their|its|old|prior|former|previous|example)\b"
 )
 _DAY_ENDS_CLAUSE = re.compile(r"[ \t]*(?:\Z|\n|:|\.(?=\s|\Z))")
 _APPLIES_TO_IN_FRONT = re.compile(
@@ -2641,6 +2649,7 @@ def _start_word_heads_the_day(
             and _NOUN_PHRASE_START.match(last[0])
             and _NOUN_PHRASE_HEAD.match(lead)
             and not _NOT_A_NOUN.search(lead)
+            and not _OWNED_OR_OLDER_LEAD.match(lead)
         )
         or (
             value_behind
@@ -2648,6 +2657,7 @@ def _start_word_heads_the_day(
             and _NOUN_PHRASE_HEAD.match(lead)
             and _VALUE_NOUN_LAST.search(lead)
             and not _NOT_A_NOUN.search(lead)
+            and not _OWNED_OR_OLDER_LEAD.match(lead)
         )
         or (
             ends_clause

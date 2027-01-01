@@ -130,6 +130,14 @@ KNOWN_BAD = [
         "2026-10-01",
     ),
     ("Income limits effective October 1, 2026 doubled the caseload.", "2026-10-01"),
+    # Reference days of a value noun phrase: a verb or no value behind the day, or
+    # a possessive or an older rule in front.
+    ("His income as of June 1, 1997 is counted.", "1997-06-01"),
+    ("The income level as of December 31, 2013 is used.", "2013-12-31"),
+    ("Her income effective 10/6/16 is not counted.", "2016-10-06"),
+    ("Old limits effective 1/1/2010 are repealed.", "2010-01-01"),
+    ("Prior income limits effective 1/1/2010 are shown.", "2010-01-01"),
+    ("Example income beginning May 1, 2024 is $500.", "2024-05-01"),
 ]
 
 # True starts that no form reads: known limits of the positive forms (#2941).
@@ -671,6 +679,61 @@ LIST_WORDS = [
     ("_NOT_A_NOUN", "you", "You set rates effective October 1, 2026.", "2026-10-01"),
     ("_NOT_A_NOUN", "i", "I set rates effective October 1, 2026.", "2026-10-01"),
     ("_NOT_A_NOUN", r"\w+ed", "Rates raised effective October 1, 2026.", "2026-10-01"),
+    # A possessive or an older rule that opens a value noun phrase.
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "his",
+        "His income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "her",
+        "Her income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "their",
+        "Their income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "its",
+        "Its income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "old",
+        "Old income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "prior",
+        "Prior income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "former",
+        "Former income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "previous",
+        "Previous income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
+    (
+        "_OWNED_OR_OLDER_LEAD",
+        "example",
+        "Example income limits effective October 1, 2026 are $500.",
+        "2026-10-01",
+    ),
     # Round 4: a word behind the day that takes a labelled start back.
     (
         "_PROGRAM_ENDS_BEHIND",
@@ -745,6 +808,7 @@ LIST_NAMES = {
     "_PROGRAM_ENDS_BEHIND",
     "_START_PUT_OFF_BEHIND",
     "_ABBREVIATION",
+    "_OWNED_OR_OLDER_LEAD",
 }
 PARTIAL_LISTS = {"_LABEL_HEADS_A_CELL": {r"N\s*/\s*A\b"}}
 

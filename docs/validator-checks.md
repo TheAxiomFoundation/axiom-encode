@@ -1334,9 +1334,13 @@ Known limits of the rule:
   10/6/16 ended" is none). Inside a clause, a start word (`effective`, `as of`,
   `beginning`, `starting`, `commencing`) counts behind a value noun phrase of at
   most three words with no verb that ends in an amount, standard, rate, limit,
-  allotment, deduction, income, allowance, level or threshold, where the clause
-  ends or a form of `be` or `apply` follows the day ("Standard Deduction amounts as
-  of 10/1/2026 are ..."). A dash (U+2012 to U+2015) in front of the start word
+  allotment, deduction, income, allowance, level or threshold and opens with no
+  possessive or older rule (`his`, `her`, `their`, `its`, `old`, `prior`,
+  `former`, `previous`, `example`). Behind the day the clause ends, a colon
+  follows, or `is`, `are` or `will be` with an amount, a percent, a number, a
+  colon, "shown below", "listed below" or "as follows" ("Standard Deduction
+  amounts as of 10/1/2026 are $209"; not "The income level as of December 31,
+  2013 is used"). A dash (U+2012 to U+2015) in front of the start word
   heads it ("Rates—Effective"); a hyphen or a soft hyphen glues it
   ("non-effective"). "Implementation Date: <day>" is a labelled start. A title in
   capitals behind "Page n of n" on its line states a period as form 4. The form
