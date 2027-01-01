@@ -107,6 +107,8 @@ def _carries(verdict):
         ("Income as in section 62 of title 42.", True),
         ("Income as in 42 U.S.C. 62.", True),
         ("Income as in section 62 of title 4 of the Example Act.", False),
+        ("Income as in section 62 of title 4, Example Act.", False),
+        ("Income as in sections 60-65 of title 26.", False),
         ("Income as in section 61.", True),
         ("A person has 62 years.", True),
         ("Income (as defined in section 62(b)) counts.", False),
@@ -154,6 +156,9 @@ def test_white_space_a_heading_and_a_note_do_not_count(tmp_path):
         ("Apply 7 CFR 272.1 through 272.9.", True),
         ("Apply 7 CFR 273.3 through 273.9.", True),
         ("Apply section 273.", True),
+        ("[273.2(b)] Pay is wages.", False),
+        ("[273.2(a)] Income is pay.", True),
+        ("Apply 7 CFR 273.1-273.9.", False),
         ("Apply sections 270 through 280.", True),
     ],
 )
@@ -192,7 +197,8 @@ def test_the_texts_of_what_the_module_reads_count(tmp_path):
     [
         ("It adds (4): income as in section 62.", "Income as in section 62.", True),
         ("It adds (4): income as in section 62.", "Income.", False),
-        ("It adds (4) to section 1087e, and no more.", "Income.", True),
+        ("It adds (4): as in section 62 of title 26.", "See 26 U.S.C. 62(a).", True),
+        ("It adds (4): as in section 62 of title 26.", "See 42 U.S.C. 62.", False),
         ("It adds (4): sections 60 through 65.", "See sections 60 through 65.", True),
         ("It adds (4): sections 60 through 65.", "See section 60.", False),
     ],
@@ -216,6 +222,185 @@ def test_a_name_in_a_signed_act_counts_when_the_section_does_not_print_it(
         both=(MORE,),
     )
     assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "name, carries",
+    [("section 1087e", True), ("20 U.S.C. 1087e", True), ("26 U.S.C. 1087e", False)],
+)
+def test_an_act_that_names_the_section_of_the_unit(tmp_path, name, carries):
+    """The same number in title 26 is another section."""
+
+    row = {
+        "body": f"It adds (4) to {name}.",
+        "metadata": {"document_type": "amendment_act", "amendment_target": UNIT},
+    }
+    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    other = "us/statute/26/1087e"
+    verdict = _verdict(
+        tmp_path,
+        "(4) A plain rule.",
+        {other: OLD},
+        {other: NEW},
+        beside={SECTION: "Income."},
+        both=(MORE,),
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize("after, carries", [(OLD, True), (NEW, False)])
+def test_an_act_on_a_unit_whose_section_has_no_row(tmp_path, after, carries):
+    row = {
+        "body": "It adds (4): income as in section 62.",
+        "metadata": {"document_type": "amendment_act", "amendment_target": UNIT},
+    }
+    _write(tmp_path, MORE, {"us/statute/public-law/119-99-section-1": row})
+    options = {"both": (MORE,), "change": lambda views: _absent(views, SECTION)}
+    verdict = _verdict(tmp_path, "(4) A.", {INCOME: OLD}, {INCOME: after}, **options)
+    assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("The rate is 7\u00bd percent.", "The rate is 7 percent."),
+        ("The rate is 33\u2153 percent.", "The rate is 33\u2154 percent."),
+        ("Pay is wages\u00b2.", "Pay is wages."),
+    ],
+)
+def test_a_fraction_and_a_raised_number_count(tmp_path, before, after):
+    verdict = _verdict(tmp_path, "See section 62.", {INCOME: before}, {INCOME: after})
+    assert not _carries(verdict)
+
+
+@pytest.mark.parametrize("name", ["1396u\u20131", "1396u-1"])
+def test_a_section_with_a_long_dash_in_its_path(tmp_path, name):
+    path = "us/statute/42/1396u\u20131"
+    verdict = _verdict(
+        tmp_path, f"See section {name} of title 42.", {path: OLD}, {path: NEW}
+    )
+    assert not _carries(verdict)
+
+
+@pytest.mark.parametrize(
+    "lead, carries",
+    [("Income includes:", True), ("Income does not include:", False)],
+)
+@pytest.mark.parametrize("level", ["section", "paragraph"])
+def test_the_words_that_lead_to_a_named_paragraph_count(tmp_path, lead, carries, level):
+    """A change behind the first paragraph of a level does not count."""
+
+    def rows(words, end):
+        top, own = (
+            (words, "(a) Pay:") if level == "section" else ("Terms.", f"(a) {words}")
+        )
+        first = "(1) wages;"
+        return {
+            INCOME: f"{top} {own} {first} (2) tips. (b) {end}",
+            f"{INCOME}/a": f"{own} {first} (2) tips.",
+            f"{INCOME}/a/1": first,
+        }
+
+    verdict = _verdict(
+        tmp_path,
+        "See section 62(a)(1) of title 26.",
+        rows("Income includes:", "Old."),
+        rows(lead, "New."),
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize("own_row", [True, False])
+@pytest.mark.parametrize(
+    "extra, carries",
+    [({}, True), ({f"{INCOME}/z": "(z) A new term."}, False)],
+)
+def test_a_new_row_of_a_section_that_is_not_one_text_counts(
+    tmp_path, extra, carries, own_row
+):
+    """Without a row of the section itself the old release has parts of it only."""
+
+    part = {f"{INCOME}/b": "(b) Pay."}
+    if own_row:
+        part[INCOME] = {"heading": "Income", "body": None}
+    verdict = _verdict(
+        tmp_path,
+        "See section 62.",
+        part,
+        {**part, **extra, f"{INCOME}/b/1": "Pay."},
+        change=lambda views: _no_section_text(views, "view_a", "view_b"),
+    )
+    assert _carries(verdict) is (carries or not own_row), verdict
+
+
+@pytest.mark.parametrize(
+    "after, carries",
+    [("(b) Pay. (c) Tips.", False), ("(a) New words. (b) Pay.", True)],
+)
+def test_a_change_before_or_behind_a_named_paragraph(tmp_path, after, carries):
+    """Only the words before the first paragraph lead to (b)."""
+
+    old = "(a) Old words. (b) Pay." if carries else "(b) Pay."
+    own = "(b) Pay." if carries else "(b) Pay. (c) Tips."
+    verdict = _verdict(
+        tmp_path,
+        "See section 62(b) of title 26.",
+        {INCOME: old, f"{INCOME}/b": "(b) Pay."},
+        {INCOME: after, f"{INCOME}/b": own},
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+@pytest.mark.parametrize("lead, carries", [("Terms.", True), ("No terms.", False)])
+@pytest.mark.parametrize("left", [True, False])
+def test_a_paragraph_in_a_text_without_marks(tmp_path, lead, carries, left):
+    """The new release can have its words in the section alone."""
+
+    part = {f"{INCOME}/e": "Pay is wages."}
+    verdict = _verdict(
+        tmp_path,
+        "See section 62(e) of title 26.",
+        {INCOME: "Terms. Pay is wages.", **part},
+        {INCOME: f"{lead} Pay is wages.", **(part if left else {})},
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+def test_a_row_that_leaves_a_section_that_is_not_one_text_counts(tmp_path):
+    part = {INCOME: {"heading": "Income", "body": None}, f"{INCOME}/b": "(b) Pay."}
+    verdict = _verdict(
+        tmp_path,
+        "See section 62.",
+        {**part, f"{INCOME}/c": "(c) Tips."},
+        part,
+        change=lambda views: _no_section_text(views, "view_a", "view_b"),
+    )
+    assert not _carries(verdict)
+
+
+def test_a_part_keeps_its_words_in_a_row_that_the_text_does_not_show(tmp_path):
+    part = {f"{INCOME}/d": "A term."}
+    verdict = _verdict(
+        tmp_path,
+        "See section 62.",
+        part,
+        {**part, INCOME: OLD},
+        change=lambda views: _absent(views, INCOME),
+    )
+    assert _carries(verdict), verdict
+
+
+def test_a_cited_text_that_cannot_be_read_stops_the_file(tmp_path):
+    def unread(views):
+        def text(path):
+            raise ValueError("not one text")
+
+        views["view_a"] = dataclasses.replace(views["view_a"], text=text)
+        return views
+
+    verdict = _verdict(tmp_path, "A.", {INCOME: OLD}, {INCOME: NEW}, change=unread)
+    assert verdict.status is CarryStatus.CONTEXT_CHANGED
+    assert "cannot be read" in verdict.reasons[0]
 
 
 def test_a_section_that_only_the_new_release_has_is_no_change(tmp_path):
@@ -299,23 +484,33 @@ def test_a_part_of_a_section_that_the_attested_release_has_keeps_its_words(
         before,
         after,
         both=both,
-        change=_no_section_text if kept else None,
+        change=(lambda views: _absent(views, INCOME)) if kept else None,
     )
     assert _carries(verdict) is carries, verdict
 
 
-def _no_section_text(views, *sides):
-    """These releases do not give section 62 as one text."""
-
+def _without(views, sides, missing, error):
     def without(text, path):
-        if path == INCOME:
-            raise ValueError("not one text")
+        if path == missing:
+            raise error(path)
         return text(path)
 
-    for side in sides or ("view_a",):
+    for side in sides:
         text = functools.partial(without, views[side].text)
         views[side] = dataclasses.replace(views[side], text=text)
     return views
+
+
+def _no_section_text(views, *sides):
+    """These releases have section 62 and do not give it as one text."""
+
+    return _without(views, sides, INCOME, ValueError)
+
+
+def _absent(views, path):
+    """The attested release does not have this section."""
+
+    return _without(views, ("view_a",), path, carry.CitationNotFound)
 
 
 @pytest.mark.parametrize("body, carries", [("A term.", True), ("New term.", False)])
@@ -364,6 +559,72 @@ def test_without_the_texts_nothing_carries(tmp_path, side, missing):
         ("sections 1071 and/or 1072", "1071 1072"),
         ("$62 for 62 persons on the 62nd day", ""),
         ("1098e is the plan", "1098e"),
+        ("[273.2(i)] The following households", "273.2/i"),
+        ("It is $273.20 or 1.5 times", "1.5"),
+        ("7CFR273.2 and 7 CFR273.2", "273.2"),
+        ("IRC 62 and I.R.C. section 63", "62 63"),
+        ("7 CFR 273.2 and 42 U.S.C. 1396a", "273.2@7 1396a@42"),
+        ("United States Code 62", "62"),
+        ("26 U.S.C.A. \u00a7 62", "62"),
+        ("Sec. 62, sect. 63", "62 63"),
+        ("section 36B(c) of title 26", "36b/c@26"),
+        ("section 62 of title 4, Example Act", "62"),
+        ("section 62 of title 42, United States Code", "62@42"),
+        ("section 62 of title 42, U.S.C.", "62@42"),
+        ("sections 61, as amended, 62", "61 62"),
+        ("sections 61 et seq., 62", "61 62"),
+        ("section 61 as well as 62", "61 62"),
+        ("sections 61 plus 62", "61 62"),
+        ("sections 61 nor 62", "61 62"),
+        ("sections 61 note and 62", "61 62"),
+        ("sections 61 but not 62", "61 62"),
+        ("sections 61 including 62", "61 62"),
+        ("sections 61 & 62; 63", "61 62 63"),
+        ("\u00a7 61, \u00a7\u00a7 62 and section 63", "61 62 63"),
+        ("section 61 of title 26, and 62", "61@26 62"),
+        ("section 61 of title 26 to 62", "61@26 62"),
+        ("section 62(a) and subsection (c)", "62"),
+        ("section 62(a) of this title and (b)", "62"),
+        ("section 62(a) through (c)", "62"),
+        ("section 1396u\u20131 of title 42", "1396u-1@42"),
+        ("sections 62\u200band 63", "62 63"),
+        *(
+            (f"section 1396u{dash}1", "1396u-1")
+            for dash in "\u2010\u2011\u2012\u2014\u2212"
+        ),
+        ("section 62 notes and 63", "62 63"),
+        ("section 62 note and 63", "62 63"),
+        ("section 62 of such title or 63", "62 63"),
+        ("section 62 of that title or 63", "62 63"),
+        ("section 62 of the Code or 63", "62 63"),
+        ("section 62 of the Act or 63", "62 63"),
+        ("section 62 of this title and/or 63", "62 63"),
+        ("sections 62 of this title, 63 of this title", "62 63"),
+        ("section 62 and \u00a7 63", "62 63"),
+        ("section 62 and section 63", "62 63"),
+        ("26 U.S. Code 62", "62"),
+        ("26 U.S.C.A. 62", "62"),
+        ("26 U.S.C. \u00a7 62", "62@26"),
+        ("26 U.S.C. section 62", "62"),
+        ("Pub. L. 99-272, division A, \u00a7 62", "62@law"),
+        ("Pub. L. 99-272, sec. 62", "62@law"),
+        ("section 62(a) thru (c)", "62"),
+        ("section 62(a) to (c)", "62"),
+        ("section 62(a) and paragraph (b)", "62"),
+        ("section 62(a) and clause (b)", "62"),
+        ("section 1396 o of this title", "1396o"),
+        ("sections 1395 l(b) and 1397\u00a0ll of title 42", "1395l/b 1397ll@42"),
+        ("42 U.S.C. 1396 o-1", "1396o-1@42"),
+        ("$1396 o of pay", ""),
+        ("section 62 or other terms", "62"),
+        ("7 CFR 273.12(c)", "273.12/c@7"),
+        ("42 U.S.C. 301 et seq., 401 et seq., 1201 et seq.", "301@42 401 1201"),
+        ("Pub. L. 103-286 \u00a7 1(a), 108 Stat. 1450", "1/a@law"),
+        ("Public Law 99\u2013272, title XIX, \u00a7 9505(a)", "9505/a@law"),
+        ("Pub. L. No. 99-272, div. A, title II, section 62", "62@law"),
+        ("section 62(a) of Public Law 99-272", "62/a@law"),
+        ("section 62 of title 26, Pub. L. 99-272", "62"),
+        ("Pub. L. 99-272 and section 62", "62"),
     ],
 )
 def test_the_sections_that_a_text_names(text, names):
@@ -382,7 +643,120 @@ def test_the_sections_that_a_text_names(text, names):
         ("sections 1060-80", {((1060,), (1080,))}),
         ("7 CFR 273.1 to 273.9", {((273, 1), (273, 9))}),
         ("sections 1071a\u2013 1078b", {((1071,), (1078,))}),
+        ("sections 1071 thru 1078", {((1071,), (1078,))}),
+        ("section 1071 of title 20 to 1078", {((1071,), (1078,))}),
+        ("7 CFR 273.1-273.9", {((273, 1), (273, 9))}),
+        ("7 CFR 273.1-9", {((273, 1), (273, 9))}),
+        ("42 U.S.C. 1396a-1396v", {((1396,), (1396,))}),
+        ("7 U.S.C. 2011-2036d", {((2011,), (2036,))}),
+        ("7 U.S.C. 2011-36d", {((2011,), (2036,))}),
+        ("section 60 through section 65", {((60,), (65,))}),
+        ("\u00a7 60 to \u00a7 65", {((60,), (65,))}),
+        ("42 U.S.C. 1396r-8", set()),
     ],
 )
 def test_the_ranges_that_a_text_names(text, ranges):
     assert carry._sections_named(text)[1] == ranges
+
+
+SAME_FILE = "sources/us/{}/{}/fixture-source.txt"
+
+
+def _from_file(scope, texts, file=None):
+    """Rows that rest on the publisher's file of their set, the same in each set."""
+
+    source_path = file or SAME_FILE.format(scope[1], scope[2])
+    return {
+        path: {"body": body, "source_path": source_path} for path, body in texts.items()
+    }
+
+
+@pytest.mark.parametrize(
+    "text", ["See section 62 of title 26.", "See section 62(b) of title 26."]
+)
+@pytest.mark.parametrize(
+    "after", [{INCOME: NEW}, {INCOME: NEW, f"{INCOME}/b": "(b) Other."}]
+)
+def test_a_repaired_copy_of_the_same_publisher_file_is_the_same_law(
+    tmp_path, text, after
+):
+    verdict = _verdict(
+        tmp_path, text, _from_file(TAX, {INCOME: OLD}), _from_file(TAX_NEXT, after)
+    )
+    assert _carries(verdict), verdict
+
+
+@pytest.mark.parametrize("side", ["before", "after", "both"])
+def test_a_row_without_a_signed_publisher_file_is_compared(tmp_path, side):
+    """Its file is no artifact of the release."""
+
+    known = side == "after", side == "before"
+    before, after = (
+        _from_file(scope, {INCOME: body}, None if good else "sources/us/other.txt")
+        for scope, body, good in zip((TAX, TAX_NEXT), (OLD, NEW), known, strict=True)
+    )
+    assert not _carries(_verdict(tmp_path, "See section 62.", before, after))
+
+
+def _hashed(views, hashes):
+    """Each release signs the publisher's file ``name`` with ``hashes[name]``."""
+
+    return {
+        side: dataclasses.replace(view, source_sha256=hashes.get)
+        for side, view in views.items()
+    }
+
+
+@pytest.mark.parametrize(
+    "before, after, carries",
+    [
+        ({"": "x"}, {"": "x"}, True),
+        ({"": "x"}, {"": "y"}, False),
+        ({"": "x", "/b": "x"}, {"": "x"}, True),
+        ({"": "x"}, {"": "x", "/b": "y"}, False),
+        ({"": "x", "/b": "y"}, {"": "x"}, False),
+        ({"": "x", "/b": "y"}, {"": "x", "/b": "y"}, True),
+        # Each row has the file of the other one.
+        ({"": "x", "/b": "y"}, {"": "y", "/b": "x"}, False),
+        ({"": "x", "/b": "none"}, {"": "x", "/b": "none"}, False),
+    ],
+)
+def test_every_row_rests_on_the_same_publisher_file(tmp_path, before, after, carries):
+    def rows(files, body):
+        return {
+            INCOME + step: {
+                "body": "(b) Pay is wages." if step else body,
+                "source_path": name,
+            }
+            for step, name in files.items()
+        }
+
+    verdict = _verdict(
+        tmp_path,
+        "See section 62.",
+        rows(before, OLD),
+        rows(after, OLD.replace("pay", "gain")),
+        change=lambda views: _hashed(views, {"x": "1", "y": "2"}),
+    )
+    assert _carries(verdict) is carries, verdict
+
+
+def test_a_view_that_does_not_know_the_publisher_files_compares_the_words(tmp_path):
+    verdict = _verdict(
+        tmp_path,
+        "See section 62.",
+        _from_file(TAX, {INCOME: OLD}),
+        _from_file(TAX_NEXT, {INCOME: NEW}),
+        change=lambda views: {
+            side: dataclasses.replace(view, source_sha256=None)
+            for side, view in views.items()
+        },
+    )
+    assert not _carries(verdict)
+
+
+def test_a_section_of_a_public_law_is_no_section_of_the_code(tmp_path):
+    verdict = _verdict(
+        tmp_path, "Pub. L. 99-272, \u00a7 62(a).", {INCOME: OLD}, {INCOME: NEW}
+    )
+    assert _carries(verdict), verdict
