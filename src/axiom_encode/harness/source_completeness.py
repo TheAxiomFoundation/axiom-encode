@@ -12112,7 +12112,7 @@ def _analyze_rulespec_payload(
                 numeric_value_is_grounded=numeric_value_is_grounded,
                 formula_environment=formula_environment,
                 imported_input_reads=_resolved_imported_input_reads(
-                    principal_rules, imported_export_bindings
+                    principal_rules, imported_export_bindings, module=payload
                 ),
                 source_bound_constant_occurrences=(
                     _source_bound_constant_numeric_occurrences(
@@ -62207,11 +62207,29 @@ _ImportedEvidenceLoader.add_constructor(
 )
 
 
+_UNREADABLE_IMPORT = (
+    yaml.YAMLError,
+    TypeError,
+    ValueError,
+    LookupError,
+    OverflowError,
+    RecursionError,
+)
+
+
 def _resolved_imported_input_reads(
     principal_rules: Mapping[str, dict[str, Any]],
     bindings: Sequence[ResolvedImportedExport],
+    *,
+    module: Mapping[str, Any] | None = None,
 ) -> dict[tuple[str, str, str], frozenset[str]]:
-    """Bind replay provenance to the same export and bytes named by its proof."""
+    """Bind replay provenance to the same export and bytes named by its proof.
+
+    ``module`` is the file that imports. The engine reads it and its imports with one
+    list of names, so a rule of any of them can stand for a name that an import reads.
+    A ``sets`` record of any of them can also put another formula in the place of a
+    rule of the import.
+    """
 
     wanted = {
         identity
@@ -62221,6 +62239,9 @@ def _resolved_imported_input_reads(
         for identity in imports
     }
     reads: dict[tuple[str, str, str], frozenset[str]] = {}
+    if not wanted:
+        return reads
+    defined, replaced, all_known = _names_defined_with_imports(module, bindings)
     for binding in bindings:
         name = binding.export_name
         digest = f"sha256:{binding.content_sha256}"
@@ -62240,22 +62261,75 @@ def _resolved_imported_input_reads(
             != 1
         ):
             continue
-        with contextlib.suppress(yaml.YAMLError, TypeError, ValueError, RecursionError):
+        with contextlib.suppress(*_UNREADABLE_IMPORT):
             provider = yaml.load(binding.content, Loader=_ImportedEvidenceLoader)
-            provider_reads = _closed_provider_input_reads(provider, name)
-            if provider_reads is not None:
+            provider_reads = _closed_provider_input_reads(
+                provider, name, undeclared_inputs=all_known
+            )
+            if (
+                provider_reads is not None
+                and not provider_reads & defined
+                and not any(rule["name"] in replaced for rule in provider["rules"])
+            ):
                 reads.update(dict.fromkeys(identities, provider_reads))
     return reads
 
 
+def _names_defined_with_imports(
+    module: Mapping[str, Any] | None, bindings: Sequence[ResolvedImportedExport]
+) -> tuple[set[str], set[str], bool]:
+    """The rule names of a module and its direct imports, and whether these are all.
+
+    The second set has the names of the rules that a ``sets`` record of these files
+    replaces. A rule of the same name in another file counts too.
+
+    The names are not all when an import is not bound, can't be read or has imports itself,
+    or when a name is no text.
+    """
+
+    imports = (module or {}).get("imports") or []
+    all_known = isinstance(imports, list) and all(
+        any(item == binding.import_uri for binding in bindings) for item in imports
+    )
+    defined: set[str] = set()
+    replaced: set[str] = set()
+    files: list[Any] = [module]
+    for content in {binding.content for binding in bindings}:
+        with contextlib.suppress(*_UNREADABLE_IMPORT):
+            files.append(yaml.load(content, Loader=_ImportedEvidenceLoader))
+            continue
+        all_known = False
+    for file in files:
+        rules = file.get("rules", []) if isinstance(file, Mapping) else None
+        if not isinstance(rules, list):
+            all_known = False
+            continue
+        if file is not module and file.get("imports", []) != []:
+            all_known = False
+        names = [rule.get("name") for rule in rules if isinstance(rule, Mapping)]
+        # The engine reads the bare name ``on`` as a text, this loader as ``True``.
+        all_known = all_known and all(isinstance(name, str) for name in names)
+        defined |= {str(name).strip() for name in names}
+        for rule in rules:
+            record = rule.get("source_relation") if isinstance(rule, Mapping) else None
+            if isinstance(record, Mapping) and record.get("type") == "sets":
+                replaced.add(str(record.get("target")).rpartition("#")[2].strip())
+    return defined, replaced, all_known
+
+
 def _closed_provider_input_reads(
-    provider: Any, export_name: str
+    provider: Any, export_name: str, *, undeclared_inputs: bool = False
 ) -> frozenset[str] | None:
     """Collect explicit input reads through all versions of a scalar export.
 
     Imported, relational and other opaque calculations have no proved read
     set. Inspect every formula arm because the intervention can change which
     arm the provider selects.
+
+    Most modules have no ``inputs:`` list. With ``undeclared_inputs``, a name that a
+    formula reads and that the module does not define is an input too. This needs a
+    module of derived rules and parameters alone: a relation can give a name another
+    meaning. The caller must know that no other file defines the name.
     """
 
     if (
@@ -62287,10 +62361,13 @@ def _closed_provider_input_reads(
             else:
                 rules[name] = item
 
+    undeclared_inputs = undeclared_inputs and all(
+        rule.get("kind") in {"derived", "parameter"} for rule in rules.values()
+    )
     resolved: dict[str, frozenset[str]] = {}
 
     def collect(name: str, visiting: set[str]) -> frozenset[str] | None:
-        if name in inputs:
+        if name in inputs or (undeclared_inputs and name not in rules):
             return frozenset({name})
         if name in resolved:
             return resolved[name]
