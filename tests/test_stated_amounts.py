@@ -10,6 +10,7 @@ import subprocess
 import pytest
 import yaml
 
+from axiom_encode.harness import source_completeness as sc
 from axiom_encode.harness import stated_amounts as stated
 from axiom_encode.harness import validator_pipeline as vp
 from scripts.replay_us_failure_bundles import ReplayCase, replay_case
@@ -19,6 +20,7 @@ CITATION = "us/manual/fns/synthetic-handbook/page-9"
 MODULE = "us:policies/fns/synthetic-handbook/page-9"
 PROVIDER = "us:policies/fns/synthetic-handbook/page-8"
 BEHIND = "us:policies/fns/synthetic-handbook/page-7"
+THIRD = "us:policies/fns/synthetic-handbook/page-6"
 SHARE = (
     "The household's allotment for the initial month is its monthly allotment "
     "multiplied by the days left in the month and divided by 30."
@@ -240,6 +242,7 @@ READS_DAYS = {
         [fact("income_of_household"), fact("days_left_in_month")],
     ),
     "a description": provider(module={"summary": "See days_left_in_month."}),
+    "a field": provider(module={"summary": "x", "days_left_in_month": 1}),
 }
 
 
@@ -392,25 +395,111 @@ def test_the_import_names_no_rule_of_the_file(name):
     assert LIMIT in checks(files(provider(f"income_of_household + {name}")))
 
 
-def test_no_third_file_gives_a_name_that_the_import_reads():
-    third = "us:policies/fns/synthetic-handbook/page-6"
-    context = files(second=behind("supplement + bonus"))
+def with_a_third_file(rules, context=None):
+    """The checks of the file if it also imports one rule of a third file."""
+    context = context or files()
     payload = unit(context)
-    payload["imports"].append(f"{third}#other")
-    other = [rule("other", "1"), rule("bonus", "days_left_in_month")]
-    assert LIMIT in checks(context | {third: text(file(other))}, payload=payload)
-    # Without the rule `bonus`, the third file has no part in the import.
-    context[third] = text(file(other[:1] + [rule("prize", "days_left_in_month")]))
-    assert LIMIT not in checks(context, payload=payload)
+    payload["imports"].append(f"{THIRD}#other")
+    context[THIRD] = text(file([rule("other", "1"), *rules]))
+    return checks(context, payload=payload)
 
 
-def test_a_record_that_sets_a_name_behind_the_import_changes_nothing():
+def record(target, **fields):
+    relation = {"type": "sets", "target": target, "value": f"{THIRD}#other", **fields}
+    return {
+        "name": "record",
+        "kind": "source_relation",
+        "source": "synthetic",
+        "source_relation": relation,
+    }
+
+
+def second_name(name):
+    return {
+        "name": "present_member",
+        "kind": "derived_relation",
+        "source": "synthetic",
+        "derived_relation": {
+            "arity": 2,
+            "source_relation": "members",
+            "entity": "Household",
+            "member_relation": name,
+        },
+        "versions": [version("days_left_in_month > 1")],
+    }
+
+
+def test_no_third_file_gives_a_name_that_the_import_reads():
+    context = files(second=behind("supplement + bonus"))
+    days = rule("bonus", "days_left_in_month")
+    assert LIMIT in with_a_third_file([days], dict(context))
+    # A rule with a name that the import doesn't read has no part in it.
+    prize = {**days, "name": "prize"}
+    assert LIMIT not in with_a_third_file([prize], dict(context))
+
+
+@pytest.mark.parametrize(
+    "target", [f"{BEHIND}#input.supplement", f"{BEHIND}#extra_amount"]
+)
+def test_no_third_file_has_a_record_on_a_name_that_the_import_reads(target):
+    assert LIMIT in with_a_third_file([record(target)])
+
+
+def test_no_record_sets_the_rule_that_hands_the_import_on():
+    assert LIMIT in with_a_third_file([record(f"{MODULE}#monthly_allotment_here")])
+    assert LIMIT not in with_a_third_file([record(f"{THIRD}#other_rule")])
+
+
+def test_the_imported_file_has_the_rule_that_the_import_names():
+    """The engine takes the rule from any file, so a third one can have it."""
+    other = file([rule("another_amount", "1")])
+    given = rule("monthly_allotment", "days_left_in_month")
+    assert LIMIT in with_a_third_file([given], files(other))
+    assert LIMIT in with_a_third_file([], files(other))
+
+
+@pytest.mark.parametrize("name", ["members", f"{PROVIDER}#relation.members"])
+def test_no_relation_takes_a_name_that_the_import_reads(name):
+    context = files(provider("150 * len(members)"))
+    assert LIMIT in with_a_third_file([second_name(name)], dict(context))
+    assert LIMIT not in with_a_third_file([second_name("others")], dict(context))
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        record(f"{BEHIND}#input.supplement"),
+        record(f"{MODULE}#monthly_allotment_here"),
+        second_name("extra_amount"),
+    ],
+    ids=["a name behind the import", "the rule that hands it on", "a second name"],
+)
+def test_the_file_itself_has_no_such_record_or_relation(more):
     context = files()
     payload = unit(context)
-    record = {"type": "sets", "target": f"{BEHIND}#input.supplement"}
-    payload["rules"].append(
-        rule("supplement_here", "days_left_in_month", source_relation=record)
-    )
+    payload["rules"].append(more)
+    assert LIMIT in checks(context, payload=payload)
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "allotment_by_days < least_allotment and not household_is_exempt",
+        "not household_is_exempt and allotment_by_days < least_allotment",
+    ],
+)
+def test_the_result_after_the_change_has_to_be_known(formula):
+    """The case can't tell what an imported yes or no beside the comparison is."""
+    exempt = rule("household_is_exempt", "has_exemption", dtype="Judgment", unit=None)
+    first = provider()
+    first["rules"].append(exempt)
+    context = files(first)
+    payload = unit(context)
+    payload["imports"].append(f"{PROVIDER}#household_is_exempt")
+    small = next(r for r in payload["rules"] if r["name"] == "allotment_is_too_small")
+    small["versions"][0]["formula"] = formula
+    source = hands_on(context[PROVIDER], imported="household_is_exempt")
+    small["metadata"]["proof"]["atoms"].append(source["metadata"]["proof"]["atoms"][1])
     assert LIMIT in checks(context, payload=payload)
 
 
@@ -422,6 +511,14 @@ def test_only_the_limit_changes(monkeypatch):
     monkeypatch.setattr(stated, "_stated", lambda *_: {})
     assert checks(cases=few) == {formula, LIMIT}
     assert checks() == {LIMIT}
+
+
+def test_a_value_that_is_known_already_stays():
+    rules = {"here": rule("here", "imported")}
+    values = {"held_amounts": {"here": 300}, "require_asserted_value": False}
+    known = sc._case_dependency_environment
+    assert known(rules, BELOW, formula_environment={}, **values) == {"here": 300}
+    assert known(rules, BELOW, formula_environment={"here": 5}, **values) == {}
 
 
 def test_the_names_of_a_fact():

@@ -48222,7 +48222,7 @@ def _boundary_case_changes_formula_effect(
                 candidate_execution is not None
                 and candidate_root_execution is not None
                 and (
-                    not held_judgments
+                    not (held_judgments or stated)
                     or (
                         _exception_effect_changes(
                             _formula_execution_runtime_value(execution),

@@ -4,9 +4,11 @@ The check on printed limits changes one fact of a case and works the case out ag
 Nothing here works out another file's result. If a rule of the file is exactly that
 result, every case states its value, and the engine compares it with what the other file
 gives. So the value can stay as long as the changed fact has no part in it. That's
-settled by names: the engine reads a file and all its imports with one list of names, so
-what stands behind the result can only read the fact if its name, or the name of a rule
-that reads it, stands somewhere in one of those files.
+settled by names, since the engine reads a file and all its imports with one list of names.
+In no file behind the import stands the fact's name, or a name that this file or a file
+that isn't behind the import gives: the name of a rule, the target of a record and the
+`member_relation` of a derived relation. The imported file itself has the rule that the
+import names, and no record names the rule that hands it on.
 """
 
 from __future__ import annotations
@@ -76,8 +78,14 @@ class _File:
     imports: tuple[str, ...]
     #: Every word at any place, descriptions and quotes too.
     words: frozenset[str]
-    #: The names of its rules, and of each rule that a record of it sets.
-    defines: frozenset[str]
+    gives: _Names
+
+
+@dataclass(frozen=True)
+class _Names:
+    rules: frozenset[str]
+    #: The target of each record, and the second name that a derived relation gives.
+    others: frozenset[str]
 
 
 def _pairs(node: yaml.Node) -> list[tuple[str, yaml.Node]]:
@@ -114,6 +122,20 @@ def _text(node: yaml.Node) -> str:
     return node.value.strip()
 
 
+def _given(rules: Sequence[yaml.Node]) -> _Names:
+    names, others = set(), set()
+    for rule in rules:
+        parts = dict(_pairs(rule))
+        names.add(_text(parts["name"]))
+        for field, part in (
+            ("source_relation", "target"),
+            ("derived_relation", "member_relation"),
+        ):
+            if field in parts and (node := dict(_pairs(parts[field])).get(part)):
+                others.add(_name(_text(node)))
+    return _Names(frozenset(names), frozenset(others))
+
+
 def _read(text: str) -> _File:
     """Read a file as it's written, so that no word gets lost as a date or a yes."""
 
@@ -122,13 +144,6 @@ def _read(text: str) -> _File:
     if "module" in fields and "kind" in dict(_pairs(fields["module"])):
         # A composition has rules that no import names.
         raise _NotSettled
-    defines = set()
-    for rule in _items(fields.get("rules")):
-        parts = dict(_pairs(rule))
-        defines.add(_text(parts["name"]))
-        if "source_relation" in parts:
-            target = dict(_pairs(parts["source_relation"])).get("target")
-            defines |= {_name(_text(target))} if target else set()
     words, pending, seen = set(), [root], set()
     while pending:
         node = pending.pop()
@@ -145,7 +160,7 @@ def _read(text: str) -> _File:
         f"sha256:{hashlib.sha256(text.encode()).hexdigest()}",
         tuple(_text(item) for item in _items(fields.get("imports"))),
         frozenset(words),
-        frozenset(defines),
+        _given(_items(fields.get("rules"))),
     )
 
 
@@ -231,18 +246,19 @@ def _stated(
         return {}
     program = _Program(find)
     everything = program.paths(imports)
-    targets = [(rule.get("source_relation") or {}).get("target") for rule in rules]
-    defined_here = {str(rule["name"]).strip() for rule in rules} | {
-        _name(str(target)) for target in targets if target
-    }
+    here = _given(yaml.compose(yaml.safe_dump(rules), Loader=_LOADER).value)
     settled = {}
     for name, (target, digest) in handing.items():
         behind = program.paths([target])
+        imported = program.files[behind[0]]
         words = frozenset().union(*(program.files[path].words for path in behind))
-        elsewhere = defined_here.union(
-            *(program.files[path].defines for path in everything if path not in behind)
-        )
-        if program.files[behind[0]].digest == digest and not words & elsewhere:
+        given = [here, *(program.files[p].gives for p in everything if p not in behind)]
+        if (
+            imported.digest == digest
+            and _name(target) in imported.gives.rules
+            and not any(name in names.others for names in given)
+            and not any(words & (names.rules | names.others) for names in given)
+        ):
             settled[name] = words
     return settled
 
