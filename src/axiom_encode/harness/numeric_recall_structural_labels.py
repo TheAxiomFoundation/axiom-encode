@@ -238,6 +238,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from axiom_encode.harness.numeric_recall_california_letters import (
+    CALIFORNIA_LETTER_RULES,
+    california_letter_spans,
+)
 from axiom_encode.harness.numeric_recall_closed_forms import (
     CLOSED_FORM_RULES,
     RULE_ENGLISH_ARTICLE,
@@ -364,6 +368,7 @@ STRUCTURAL_LABEL_RULES: Mapping[str, str] = {
     **REFERENCE_NUMBER_RULES,
     **PAGE_REFERENCE_RULES,
     **HAWAII_RULES,
+    **CALIFORNIA_LETTER_RULES,
 }
 
 
@@ -2533,6 +2538,12 @@ def structural_label_discharges(
         *(
             StructuralLabelDischarge(rule, span, matched)
             for rule, span, matched in hawaii_rule_spans(
+                source_text, corpus_citation_path=corpus_citation_path
+            )
+        ),
+        *(
+            StructuralLabelDischarge(rule, span, matched)
+            for rule, span, matched in california_letter_spans(
                 source_text, corpus_citation_path=corpus_citation_path
             )
         ),
