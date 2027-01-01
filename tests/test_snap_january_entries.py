@@ -27,7 +27,7 @@ PAGES = {
 }
 CFR, USC = "us/regulation/7/273", "us/statute/7/2015/o"
 BARRED, STUDENT, EXEMPT = f"{CFR}/2/j/2/vii", f"{CFR}/5/a", f"{CFR}/5/b"
-LIMITS = "us/guidance/usda/fns/snap-fy2027-cola/page-2"
+LIMITS, STANDARDS = (f"us/guidance/usda/fns/snap-fy2027-cola/page-{n}" for n in (2, 3))
 MONTHS, FREED, WORK, DUTIES = f"{USC}/2", f"{USC}/3", f"{CFR}/7/b/1", f"{CFR}/7/a/1"
 ALLOTMENT, SAVINGS, INCOME, NET = (
     f"{CFR}/{end}" for end in ("10/e/2/ii", "8/b", "9/a", "10/e/1")
@@ -62,6 +62,44 @@ PLACES = {
     "what is left of shelter costs": (NET, 1918, "7 CFR 273.10(e)(1)(i)(H)"),
     "from the excess to the deduction": (NET, 2056, "7 CFR 273.10(e)(1)(i)(H)"),
     "household without a cap": (NET, 2416, "7 CFR 273.10(e)(1)(i)(I)"),
+}
+# The questions of January's files that the entries stand for, as these files name them.
+SCHOOL = "member_is_in_any_school_or_training_at_least_half_time"
+OLDER = "snap_household_has_elderly_or_disabled_member"
+QUESTIONS = {
+    "student at half time": "enrolled_at_least_half_time",
+    "older child": (
+        "responsible_for_care_of_dependent_household_member_age_six_to_under_twelve"
+    ),
+    "one older or disabled member": OLDER,
+    "months without enough work": "snap_abawd_countable_months_in_three_year_period",
+    "pupil at half time": SCHOOL,
+    "college at half time": SCHOOL,
+    "below half time": (
+        "member_graduated_left_school_or_does_not_intend_to_register_for_next_term"
+    ),
+    "wage of a suitable job": "member_refused_suitable_job_without_good_reason",
+    "way of rounding": "state_agency_rounds_thirty_percent_net_income_up",
+    "medical costs": "household_medical_expenses",
+    "care costs": "household_dependent_care_expenses",
+    "homeless deduction": "household_takes_homeless_shelter_deduction",
+    "what is left of shelter costs": "household_shelter_costs",
+    "from the excess to the deduction": "household_shelter_costs",
+    "household without a cap": OLDER,
+}
+# The seven entries on the income limits: the table of page 3, its columns, and whether the
+# entry holds the amount for each additional member too.
+GROSS = "Gross Monthly Income Eligibility Standards (130 Percent of Poverty Level)"
+POOR = "Net Monthly Income Eligibility Standards (100 Percent of Poverty Level)"
+AREAS = ("48_states_dc", "alaska", "hawaii")
+COLUMNS = {
+    "gross, 48 States": (GROSS, AREAS[:1], False),
+    "gross, Alaska": (GROSS, AREAS[1:2], False),
+    "gross, Hawaii": (GROSS, AREAS[2:], False),
+    "gross, each year": (GROSS, AREAS, False),
+    "gross, above eight": (GROSS, AREAS, True),
+    "net, each year": (POOR, AREAS, False),
+    "net, above eight": (POOR, AREAS, True),
 }
 HALF = "student_enrolled_at_least_half_time"
 TRADE = "student_enrolled_in_trade_school_requiring_high_school_diploma"
@@ -174,6 +212,28 @@ def one_fact(place, row):
     return made
 
 
+def used_months(place, row, *, counted=True, read=True):
+    """One rule says that the three months are used up, and the result reads it.
+
+    The result also reads the exceptions of another file, as the January file does.
+    """
+    made, months = File(place), QUESTIONS[place]
+    opens, excepted = (None, row["text"]), "snap_member_abawd_exception_applies"
+    target = f"{module(FREED)}#{excepted}"
+    made.rule("months_allowed", "3", opens)
+    made.rules[0] |= {"kind": "parameter", "dtype": "Count"}
+    formula = f"{months} >= months_allowed" if counted else "not works_enough"
+    made.rule("months_are_used_up", formula, opens)
+    formula = f"works_enough or {excepted}" + " or not months_are_used_up" * read
+    made.rule("may_take_part", formula, opens, imports=[target])
+    for used, works in ((0, False), (2, False), (3, False), (3, True)):
+        up = used >= 3 if counted else not works
+        can = works or (read and not up)
+        results = {"months_are_used_up": up, "may_take_part": can}
+        made.case({months: used, "works_enough": works}, results, **{target: False})
+    return made
+
+
 def two_ways(place, row):
     """The State's choice switches between the two ways of rounding 30 percent."""
     made, up = File(place), "state_rounds_thirty_percent_up"
@@ -273,8 +333,8 @@ def made_for(place):
     row = entry(place)
     by = row.get("answered_by", {}).get("demand")
     builders = {"opening": list_of_items, "printed": printed_amounts, "pair": student}
-    other = two_ways if place == "way of rounding" else one_fact
-    return builders.get(by, other)(place, row)
+    own = {"way of rounding": two_ways, "months without enough work": used_months}
+    return builders.get(by, own.get(place, one_fact))(place, row)
 
 
 def asked(monkeypatch, made, rows, text=None):
@@ -401,6 +461,45 @@ def test_each_entry_belongs_to_one_text():
             assert row not in rr.lookup(cite, other)
 
 
+def test_each_entry_names_the_question_that_it_stands_for():
+    named = {place: entry(place).get("operand_words") for place in PLACES}
+    assert {place for place, words in named.items() if words} == QUESTIONS.keys()
+    for place, question in QUESTIONS.items():
+        fitting = {q for q in QUESTIONS.values() if rr.fits(q, named[place])}
+        assert fitting == {question}
+    pairs = [row["pair"] for row in entries() if "pair" in row]
+    assert len(pairs) == 7 and {pair["effect"] for pair in pairs} == {"raises"}
+
+
+@pytest.mark.parametrize("place", COLUMNS)
+def test_the_income_limits_stand_in_their_row_and_column(place):
+    """Each amount, the quoted table and the year are read from the stored page."""
+    (table, areas, above), text = COLUMNS[place], PAGES[STANDARDS]["text"]
+    printed = text[text.index(table) :]
+    line = r" (?:\d|Each additional member)" + r" \$[\d,]+" * 3
+    words = re.match(r".*? Alaska Hawaii" + f"(?:{line}){{9}}", printed)[0]
+    head = " Household Size 48 States, D.C., Guam, Virgin Islands Alaska Hawaii 1 $"
+    assert text.count(table) == 1 and words.startswith(table + head)
+    lines = [re.findall(r"\$[\d,]+", each) for each in re.findall(line, words)]
+    kind, output = ("gross", "130") if table == GROSS else ("net", "100"), {}
+    for area in areas:
+        column = [amounts[AREAS.index(area)] for amounts in lines]
+        name = f"snap_{kind[0]}_income_limit_{kind[1]}_percent_fpl_{area}"
+        output[name] = {
+            "words": words,
+            "by": "household_size",
+            "amounts": {str(size): column[size - 1] for size in range(1, 9)},
+        } | ({"more": column[8]} if above else {})
+    assert " OCTOBER 1, 2026, TO SEPTEMBER 30, 2027 " in text[: text.index(table)]
+    assert entry(place)["answered_by"] == {
+        "demand": "printed",
+        "citation_path": STANDARDS,
+        "outputs": output,
+        "from": "2026-10-01",
+        "to": "2027-09-30",
+    }
+
+
 @pytest.mark.parametrize("place", PLACES)
 def test_an_entry_settles_its_own_demand_and_no_other_one(monkeypatch, place):
     made = made_for(place)
@@ -435,6 +534,30 @@ def test_an_import_of_a_whole_file_keeps_the_demand(monkeypatch, place):
     made.imports.append("us:regulations/7-cfr/273/7/b/1")
     found, notes = asked(monkeypatch, made, [entry(place)])
     assert notes == [] and OWN[place] <= found.keys()
+
+
+def test_used_months_have_to_be_counted(monkeypatch):
+    """A file that asks for work alone, and never for the months, keeps the demand."""
+    place = "months without enough work"
+    row = entry(place)
+    found, _notes = asked(monkeypatch, used_months(place, row, counted=False), [row])
+    assert OWN[place] <= found.keys()
+
+
+def test_whether_used_months_keep_a_person_out_is_for_the_reviewer(monkeypatch):
+    """The check lets a file pass whose result never reads the rule on used months.
+
+    So the entry says it under "not examined", and its last question asks for it.
+    """
+    place = "months without enough work"
+    row = entry(place)
+    made = used_months(place, row, read=False)
+    before, _notes = asked(monkeypatch, made, [])
+    after, _notes = asked(monkeypatch, made, [row])
+    assert before - after == Counter(OWN[place]) and not OWN[place] & after.keys()
+    assert "whether that rule keeps the person out" in row["not_examined"][0]
+    last = row["reviewer_must_verify"][-1]
+    assert "who can take part this month? Which rule hands the used months on" in last
 
 
 def test_half_time_and_the_kind_of_school_stay_demanded(monkeypatch):

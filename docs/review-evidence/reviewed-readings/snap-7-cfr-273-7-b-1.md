@@ -1,6 +1,6 @@
 # Half time in the work rules of SNAP: 7 CFR 273.7(b)(1)(viii)
 
-Written for the SNAP files of January 2027 by Claude of Axiom US benefits and Claude Opus 5.6, AI agents. An outside reader, GPT-6.3 Astra, an AI agent too, compared each entry with the law texts. The record of its job names the model `gpt-6.3-astra`; the first line of its own answer says “gpt-6”. The questions for the reviewer of a module stand in the list (`reviewed_readings.jsonl`). Offsets count characters from zero in the stripped text of the row and exclude the end.
+Written for the SNAP files of January 2027 by Claude of Axiom US benefits and Claude Opus 5.6, AI agents. An outside reader, GPT-6.3 Astra, an AI agent too, compared each entry with the law texts. The record of its job names the model `gpt-6.3-astra`; its own answers say “gpt-6”, and the last one adds “exact model ID unavailable”. The questions for the reviewer of a module stand in the list (`reviewed_readings.jsonl`). Offsets count characters from zero in the stripped text of the row and exclude the end.
 
 ## `us/regulation/7/273/7/b/1`
 
@@ -60,7 +60,7 @@ Reading: `names_a_class`.
 
 ### “half-time” in the fourth sentence: characters 3625–3634
 
-Reader: GPT-6.3 Astra (`gpt-6.3-astra`), an AI agent, January 1, 2027 (UTC). Finding: agrees. “§ 273.7(b)(1)(viii) says ‘enrolls less than half-time’ and ‘must work register the individual, unless the individual qualifies for another exemption’. Normal vacations and recesses preserve the exemption. Could add that (iv) requires responsibility for the care of a dependent child under six.”
+Reader: GPT-6.3 Astra (`gpt-6.3-astra`), an AI agent, January 1, 2027 (UTC). Finding: agrees. “‘enrolls less than half-time’ is one of six events triggering registration, ‘unless the individual qualifies for another exemption.’” It could add: “Specify that the caregiver is a parent or other household member responsible for a dependent child under six, as (b)(1)(iv) requires.” The entry does.
 
 ~~~text
 half-time
@@ -68,7 +68,7 @@ half-time
 
 Reading: `names_a_class`.
 
-**Why.** "Half-time" in: "If the student graduates, enrolls less than half-time, is suspended or expelled, drops out, or does not intend to register for the next normal school term (excluding summer), the State agency must work register the individual, unless the individual qualifies for another exemption." Going below half time is one of six events after which the State agency registers the person for work, unless another exemption applies. The sentence doesn't say that somebody below half time is no longer a student. The question on the end of school names all six: graduating, going below half time, suspension, expulsion, dropping out and no plan to register for the next normal school term (excluding summer).
+**Why.** "Half-time" in: "If the student graduates, enrolls less than half-time, is suspended or expelled, drops out, or does not intend to register for the next normal school term (excluding summer), the State agency must work register the individual, unless the individual qualifies for another exemption." Going below half time is one of six events after which the State agency registers the person for work, unless another exemption applies. The sentence doesn't say that somebody below half time is no longer a student. The entry names the question on the end of school, which has all six: graduating, going below half time, suspension, expulsion, dropping out and no plan to register for the next normal school term (excluding summer).
 
 **Cases, each with the result from the law.**
 

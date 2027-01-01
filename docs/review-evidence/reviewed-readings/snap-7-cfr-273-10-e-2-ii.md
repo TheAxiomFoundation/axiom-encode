@@ -1,6 +1,6 @@
 # The minimum benefit and the two ways of rounding in SNAP: 7 CFR 273.10(e)(2)(ii)
 
-Written for the SNAP files of January 2027 by Claude of Axiom US benefits and Claude Opus 5.6, AI agents. An outside reader, GPT-6.3 Astra, an AI agent too, compared each entry with the law texts. The record of its job names the model `gpt-6.3-astra`; the first line of its own answer says “gpt-6”. The questions for the reviewer of a module stand in the list (`reviewed_readings.jsonl`). Offsets count characters from zero in the stripped text of the row and exclude the end.
+Written for the SNAP files of January 2027 by Claude of Axiom US benefits and Claude Opus 5.6, AI agents. An outside reader, GPT-6.3 Astra, an AI agent too, compared each entry with the law texts. The record of its job names the model `gpt-6.3-astra`; its own answers say “gpt-6”, and the last one adds “exact model ID unavailable”. The questions for the reviewer of a module stand in the list (`reviewed_readings.jsonl`). Offsets count characters from zero in the stripped text of the row and exclude the end.
 
 ## `us/regulation/7/273/10/e/2/ii`
 
@@ -35,7 +35,7 @@ Reading: `names_a_class`.
 
 ### The minimum benefit: characters 1176–1294
 
-Reader: GPT-6.3 Astra (`gpt-6.3-astra`), an AI agent, January 1, 2027 (UTC). Finding: agrees. “‘8 percent of the maximum allotment’ gives $24.48 → $24. The statutory ‘8 percent of the cost of the thrifty food plan’ gives $24.552 → $25, matching page 5. Both calculations match every other area. Could add the exact $24.552 before rounding.”
+Reader: GPT-6.3 Astra (`gpt-6.3-astra`), an AI agent, January 1, 2027 (UTC). Finding: agrees. “‘8 percent of the maximum allotment’ gives $24 using $306. ‘8 percent of the cost of the thrifty food plan’ gives $25 using $306.90. Page 5 prints $25. The final question concerns the geographically limited file.”
 
 ~~~text
 The minimum benefit is 8 percent of the maximum allotment for a household of one, rounded to the nearest whole dollar.
@@ -71,7 +71,7 @@ The two differ in the 48 States and D.C. alone. 7 U.S.C. 2017(a) takes 8 percent
 **Not examined.**
 
 - Why the page prints $25, and not the $24 that the sentence gives with the printed maximum of $306, the page doesn’t say.
-- The same line of the page prints other amounts for Guam, the U.S. Virgin Islands, Alaska and Hawaii. The entry quotes them and names no output for them, so the module has to say what it gives there.
+- The entry is for the 48 States and D.C. alone. The same line of the page prints other amounts for Guam, the U.S. Virgin Islands, Alaska and Hawaii. The check doesn’t see what a file gives there.
 - Which households are eligible, and which month is an initial month, is for the module to establish.
 - Whether a household still gets the minimum in a month in which benefits are reduced, suspended or cancelled: paragraph (e)(2)(vi).
 - An allotment of less than $10 for an initial month: paragraph (e)(2)(ii)(B).
