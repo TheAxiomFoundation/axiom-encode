@@ -8,7 +8,9 @@ counts for itself alone.
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,6 +49,7 @@ from axiom_encode.harness.numeric_recall_structural_labels import (
     structural_label_discharges,
 )
 from axiom_encode.harness.us_code_source_labels import read_unit_source_label
+from axiom_encode.prompts.encoder import requirement_mark_guidance
 from axiom_encode.rulespec_citation_paths import citation_rulespec_path
 from tests.release_object_fixtures import bind_test_corpus_release
 from tests.test_corpus_attestation_carry import _write_rows
@@ -123,9 +126,11 @@ def test_a_text_keeps_every_other_address():
     other = RULE + "--edition-2025-04"
     text = (
         f"{RULE}{ENDING}(i), {other}(i), {RULE}(i), {RULE}{ENDING}-x, a{RULE}{ENDING}"
+        f", {RULE}{ENDING}/i"
     )
     assert own_address_as_place(text, RULE + ENDING) == (
         f"{RULE}(i), {other}(i), {RULE}(i), {RULE}{ENDING}-x, a{RULE}{ENDING}"
+        f", {RULE}{ENDING}/i"
     )
     assert own_address_as_place(text, RULE) == text
 
@@ -135,7 +140,10 @@ def test_a_text_keeps_every_other_address():
     [
         (f"/r/us/regulations/7-cfr/900/7/b/1{ENDING}.yaml", "7/b/1.yaml"),
         (f"/r/us/regulations/7-cfr/900/7/b/1{ENDING}.test.yaml", "7/b/1.test.yaml"),
-        (f"regulations/7-cfr/900/7{ENDING}", "7"),
+        (f"us/regulations/7-cfr/900/7{ENDING}", "7"),
+        (f"/r/us/regulations/7-cfr/900/7--edition-2025-04{ENDING}.yaml", None),
+        (f"regulations/7-cfr/900/7{ENDING}", None),
+        (f"/r/rulespec-us/regulations/7-cfr/900/7{ENDING}.yaml", None),
         (f"/r/us/regulations/7-cfr/900/7/b{ENDING}/1.yaml", None),
         ("/r/us/regulations/7-cfr/900/7/b/1--edition-2026.yaml", None),
         (f"/r/us-zz/regulations/7-cfr/900/7/b/1{ENDING}.yaml", None),
@@ -298,9 +306,12 @@ READINGS = {
         LAW,
         lambda a: vp._statute_path_parts_for_file(own_file(a), POLICY),
     ),
-    "the paragraph of a statute's file at any place": (
+    "the paragraph of a statute's draft": (
         LAW,
-        lambda a: vp._statute_path_parts_for_any_file(own_file(a)),
+        lambda a: vp._statute_path_parts_for_draft(
+            Path("/out/runner", own_file(a).relative_to(POLICY)),
+            {"source_verification": {"corpus_citation_path": a}},
+        ),
     ),
     "the paragraph of a file": (
         RULE,
@@ -358,6 +369,37 @@ READINGS = {
             ).structured_phrases
         ),
     ),
+    "the prompt: the law that an import names": (
+        RULE,
+        lambda a: evals._import_target_to_statute_citation(f"{own_target(a)}#amount"),
+    ),
+    "the prompt: the name for an import": (
+        ACT,
+        lambda a: evals._citation_example_suffix(own_target(a)),
+    ),
+    "the prompt: the names for an import": (
+        LAW,
+        lambda a: evals._citation_example_suffixes(own_target(a)),
+    ),
+    "the prompt: the instruction on SNAP pages": (
+        "us/statute/7/2014",
+        requirement_mark_guidance,
+    ),
+    "the section that a deferral waits for": (
+        ACT,
+        lambda a: sc._reason_identifies_blocker(
+            "Section 9915 is not encoded.", f"{own_target(a)}#amount"
+        ),
+    ),
+    "the address of a regulation in a reason": (
+        RULE,
+        lambda a: [
+            (citation.identity, citation.fragments)
+            for citation in sc._cfr_dependency_citations(
+                f"It needs {a}.", unit_title=None
+            )
+        ],
+    ),
     "the gate before the encoder: the unit's own mark": (
         RULE,
         lambda a: sorted(pre_encode_gate._target_markers(a)),
@@ -386,16 +428,63 @@ def test_each_reading_takes_the_place(name):
     assert answer("--edition-2026") != answer("")
 
 
-@pytest.mark.parametrize(
-    "read", [rule_source_unit_scope, rule_source_cites_only_unit_section]
-)
-def test_a_rule_names_its_own_unit(read):
-    source = "7 CFR 900.7(b)(1)(ii)"
-    assert read(source, RULE)
-    assert read(source, RULE + ENDING) == read(source, RULE)
-    for label in ("", "(ii)"):
-        named = read(RULE + label, RULE)
-        assert read(RULE + ENDING + label, RULE + ENDING) == named
+@pytest.mark.parametrize("ending", ["", ENDING])
+def test_a_source_that_leaves_a_section_aside_names_no_blocker(ending):
+    def waits(source):
+        return sc._source_scope_identifies_blocker(
+            source,
+            f"us:statutes/7/9915{ending}#amount",
+            corpus_citation_path="us/statute/7/9916",
+        )
+
+    assert waits("The amount is determined under section 9915.")
+    assert not waits("Section 9915 remains unaffected.")
+
+
+@pytest.mark.parametrize("ending,number", [("", 0), (ENDING, 0), ("--edition-2026", 1)])
+@pytest.mark.parametrize("section", ["9915", "9914"])
+def test_an_import_from_the_named_section_replaces_no_own_term(
+    tmp_path, section, ending, number
+):
+    root = tmp_path / "rulespec-us"
+    unit = root / "statutes/7/9914/b.yaml"
+    unit.parent.mkdir(parents=True)
+    (unit.parent / "c.yaml").write_text(
+        "format: rulespec/v1\nmodule:\n  deferred_outputs:\n"
+        "  - output: us:statutes/7/9914/c#qualified_wages\n    reason: Later.\n"
+        "rules: []\n"
+    )
+    unit.write_text(
+        f"format: rulespec/v1\nimports:\n- us:statutes/7/{section}{ending}#"
+        "qualified_wages_and_costs\nmodule:\n"
+        "  summary: The cap holds for qualified wages determined under section 9915.\n"
+        "rules:\n- name: capped\n  kind: derived\n  entity: Person\n"
+        "  dtype: Money\n  period: Year\n  versions:\n"
+        "  - effective_from: '2021-01-01'\n"
+        "    formula: min(10000, qualified_wages_and_costs)\n"
+    )
+    pipeline = vp.ValidatorPipeline(
+        policy_repo_path=root,
+        axiom_rules_path=tmp_path / "axiom-rules-engine",
+        enable_oracles=False,
+        local_corpus_release=None,
+    )
+    issues = pipeline._check_unrelated_same_section_term_imports(unit)
+    assert len(issues) == number
+
+
+@pytest.mark.parametrize("unit", [RULE, RULE + ENDING])
+def test_a_rule_names_its_own_unit(unit):
+    assert rule_source_unit_scope("7 CFR 900.7(b)(1)(ii)", unit) == "(b)(1)(ii)"
+    for source in ("7 CFR 900.7(b)(1)(ii)", unit, f"{unit}(ii)"):
+        assert rule_source_cites_only_unit_section(source, unit)
+    assert not rule_source_cites_only_unit_section("7 CFR 900.8(b)(1)(ii)", unit)
+
+
+def test_half_an_ending_names_no_unit():
+    unit = RULE + "--edition-2026"
+    assert rule_source_unit_scope("7 CFR 900.7(b)(1)(ii)", unit) is None
+    assert not rule_source_cites_only_unit_section("7 CFR 900.7(b)(1)(ii)", unit)
 
 
 def test_a_rule_names_its_own_paragraph_of_a_statute():
@@ -603,7 +692,9 @@ SECTION_ROWS = {
 }
 
 
-def snap_release(root: Path, *endings: str, plain: bool = True):
+def snap_release(
+    root: Path, *endings: str, plain: bool = True, text: str = EXEMPT_TEXT
+):
     """Section 273.7 in one file, and (b)(1) once more in a file for each ending."""
 
     texts = dict(SECTION_ROWS)
@@ -624,7 +715,7 @@ def snap_release(root: Path, *endings: str, plain: bool = True):
     )
     for ending in endings:
         scopes.append(("us", "regulation", f"2026-01-01-one{ending}"))
-        row = {"citation_path": EXEMPT + ending, "body": EXEMPT_TEXT}
+        row = {"citation_path": EXEMPT + ending, "body": text}
         _write_rows(root, scopes[-1], [row])
     return bind_test_corpus_release(root, "edition-test", scopes)
 
@@ -649,16 +740,81 @@ def test_the_six_paragraphs_of_273_7_that_name_b_1_stand_around_it(tmp_path):
 @pytest.mark.parametrize("unit", [EXEMPT, f"{SNAP}/b/2", f"{SNAP}/a/1"])
 def test_a_second_row_of_a_place_is_not_shown_beside_the_first(tmp_path, unit):
     once = snap_release(tmp_path / "once")
-    twice = snap_release(tmp_path / "twice", ENDING, "--edition-2025-10")
+    twice = snap_release(
+        tmp_path / "twice", ENDING, "--edition-2025-10", text="(1) Other words."
+    )
     assert around(unit, twice) == around(unit, once)
+    assert "Other words." not in around(unit, twice).text
+
+
+@pytest.mark.parametrize("unit", [f"{SNAP}/b/2", f"{SNAP}/a/1", f"{EXEMPT}/i"])
+def test_of_two_editions_without_a_plain_row_none_is_shown(tmp_path, unit):
+    release = snap_release(
+        tmp_path, ENDING, "--edition-2026-10", plain=False, text="(1) Other words."
+    )
+    context = around(unit, release)
+    assert context.undecided == (EXEMPT,)
+    assert "Other words." not in context.text
+    assert context.manifest_payload()["more_than_one_edition"] == [EXEMPT]
+    for guidance in (
+        surrounding_context.encoder_guidance(context),
+        surrounding_context.reviewer_guidance(context),
+    ):
+        assert f"nothing says which one counts:\n{EXEMPT}.\n" in guidance
+
+
+def test_the_edition_of_the_unit_decides_for_its_own_place(tmp_path):
+    release = snap_release(tmp_path, ENDING, "--edition-2026-10", plain=False)
+    context = around(EXEMPT + ENDING, release)
+    assert context.undecided == ()
+    assert set(NAME_B_1) < {item.citation_path for item in context.limiting}
+    assert "nothing says which one counts" not in surrounding_context.encoder_guidance(
+        context
+    )
+
+
+def test_two_editions_in_another_section_are_no_matter_for_a_unit(tmp_path):
+    scope = ("us", "regulation", "2026-01-01-sections")
+    rows = [
+        {"citation_path": "us/regulation/7/900/8", "body": "(a) One. (b) Two."},
+        {"citation_path": "us/regulation/7/900/8/a", "body": "(a) One."},
+        {"citation_path": "us/regulation/7/900/8/b", "body": "(b) Two."},
+        *(
+            {"citation_path": SECTION + ending, "body": "(a) Three."}
+            for ending in (ENDING, "--edition-2026-10")
+        ),
+    ]
+    _write_rows(tmp_path, scope, rows)
+    release = bind_test_corpus_release(tmp_path, "edition-test", [scope])
+    assert around("us/regulation/7/900/8/a", release).undecided == ()
+    assert around(f"{SECTION}/a", release).undecided == (SECTION,)
+
+
+def test_two_editions_below_a_unit_do_not_stand_around_it(tmp_path):
+    release = snap_release(tmp_path, ENDING, "--edition-2026-10", plain=False)
+    assert around(SNAP, release).undecided == ()
+    assert around(f"{SNAP}/b", release).undecided == ()
+
+
+def test_the_text_above_is_unread_where_no_edition_of_it_counts(tmp_path):
+    release = snap_release(tmp_path, ENDING, "--edition-2026-10", plain=False)
+    assert start_date_evidence._texts_above(f"{EXEMPT}/i", release) is None
+    assert start_date_evidence._texts_above(f"{SNAP}/a/1", release) is not None
+    assert not start_date_evidence._text_above_is_dateless(f"{EXEMPT}/i", release)
 
 
 def test_the_unit_alone_is_enough_to_find_the_paragraphs_that_name_it(tmp_path):
     release = snap_release(tmp_path, ENDING, plain=False)
     assert set(NAME_B_1) < set(paths_around(EXEMPT + ENDING, release))
-    # For its neighbor the row stands under the address that is stored.
-    assert EXEMPT + ENDING in paths_around(f"{SNAP}/b/2", release)
-    assert EXEMPT not in paths_around(f"{SNAP}/b/2", release)
+    # For its neighbor the row stands under the address that is stored, and the
+    # label of the paragraph is left out of its text as for any row.
+    beside = {i.citation_path: i for i in around(f"{SNAP}/b/2", release).limiting}
+    assert beside[EXEMPT + ENDING].pieces == (EXEMPT_TEXT.removeprefix("(1) "),)
+    assert EXEMPT not in beside
+    # Above a unit only a row at the address of the place is found.
+    above = [item.citation_path for item in around(f"{EXEMPT}/i", release).ancestors]
+    assert SNAP in above
+    assert not [path for path in above if path.startswith(EXEMPT)]
 
 
 def test_a_row_that_only_looks_like_an_edition_stays_a_row_of_its_own(tmp_path):
@@ -740,6 +896,8 @@ def test_the_rule_files_below_a_unit_stand_below_its_place(tmp_path, ending, fou
     below = root / "regulations/7-cfr/900/7/b/1/vi.yaml"
     below.parent.mkdir(parents=True)
     below.write_text(CHILD_FILE)
+    # A checkout of its own, also when the temporary folder stands in another one.
+    subprocess.run(["git", "init", "--quiet", str(root.parent)], check=True)
     unit = root / f"regulations/7-cfr/900/7/b/1{ending}.yaml"
     unit.write_text(PARENT_FILE)
     below = below.resolve()
@@ -754,6 +912,65 @@ def test_the_rule_files_below_a_unit_stand_below_its_place(tmp_path, ending, fou
         issues = check(PARENT_FILE, rules_file=unit, policy_repo_path=root)
         assert len(issues) == found
         assert all("regulations/7-cfr/900/7/b/1/vi" in issue for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("unit", "taken_out"),
+    [
+        (f"{ACT}/o", []),
+        (f"{ACT}/o{ENDING}", []),
+        (f"{ACT}/o--edition-2026", ["statutes/7/9915/o"]),
+        (f"us-zz/statute/7/9915/o{ENDING}", ["statutes/7/9915/o"]),
+    ],
+)
+def test_the_summary_of_a_draft_keeps_the_words_of_its_own_paragraph(unit, taken_out):
+    content = json.dumps(
+        {
+            "format": "rulespec/v1",
+            "module": {
+                "summary": "(o) Under subsection (o) of this section, a person waits."
+                "\n\n(p) Under subsection (p) of this section, a month counts.",
+                "source_verification": {"corpus_citation_path": unit},
+            },
+        }
+    )
+    draft = Path("/out/runner/statutes/7/9915", f"{unit.rpartition('/')[2]}.yaml")
+    _text, repairs = vp.repair_copied_cross_reference_summary(content, rules_file=draft)
+    assert repairs == [*taken_out, "statutes/7/9915/p"]
+
+
+@pytest.mark.parametrize("ending", ["", ENDING, "--edition-2026"])
+def test_the_nearest_files_of_a_section_stand_below_its_place(tmp_path, ending):
+    root = (tmp_path / "rulespec-us" / "us").resolve()
+    files = [f"9915{ending}.yaml", "9915/a.yaml", f"9915/o/2{ending}.yaml", "9916.yaml"]
+    for name in files:
+        path = root / "statutes/7" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(CHILD_FILE)
+
+    def nearest(address):
+        found = evals.select_context_files(address + ending, root)
+        return [path.relative_to(root / "statutes/7").as_posix() for path in found]
+
+    section = ["9915/a.yaml", f"9915/o/2{ending}.yaml"]
+    if ending == "--edition-2026":
+        assert nearest(ACT) == ["9916.yaml", *section]
+    else:
+        assert nearest(ACT) == section
+    assert nearest(LAW) == ["9915/a.yaml"]
+
+
+@pytest.mark.parametrize("jurisdiction,found", [("us", True), ("us-zz", False)])
+def test_a_state_with_the_same_title_keeps_its_whole_address(
+    tmp_path, jurisdiction, found
+):
+    root = (tmp_path / "rulespec-us" / jurisdiction).resolve()
+    below = root / "statutes/7/9915/o/2.yaml"
+    below.parent.mkdir(parents=True)
+    below.write_text(CHILD_FILE)
+    unit = f"{jurisdiction}/statute/7/9915/o{ENDING}"
+    context = evals._select_child_fragment_context_files(unit, root)
+    assert context == ([below] if found else [])
 
 
 @pytest.mark.parametrize(

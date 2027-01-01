@@ -101,6 +101,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -265,6 +266,9 @@ class SurroundingContext:
     incomplete: IncompleteContext | None = None
     limiting: tuple[LimitingText, ...] = ()
     left_out: tuple[LeftOutText, ...] = ()
+    #: Places around the unit that are stored in two or more editions and not without
+    #: an edition. None of these rows is given.
+    undecided: tuple[str, ...] = ()
     #: The unit's own publisher heading as the encoder input shows it. Only a
     #: review has it; empty otherwise.
     unit_heading: str = ""
@@ -362,6 +366,8 @@ class SurroundingContext:
                 }
                 for item in self.left_out
             ]
+        if self.undecided:
+            payload["more_than_one_edition"] = list(self.undecided)
         if self.incomplete:
             payload["context_incomplete"] = {
                 "page": self.incomplete.page,
@@ -576,6 +582,12 @@ def _can_print_a_row_below(
     return any(_marker_style(token) in styles for token in printed)
 
 
+def _label(path: str) -> str:
+    """The label of the paragraph that an address names last."""
+
+    return place_in_the_law(path).rpartition("/")[2]
+
+
 def _child_extent(
     path: str, rows: Mapping[str, ActiveCorpusBodyRow], parent: _Squashed
 ) -> _Extent:
@@ -583,9 +595,7 @@ def _child_extent(
 
     row = rows[path]
     heading = _squash(row.heading or "")
-    markers = tuple(
-        form.format(path.rpartition("/")[2]) for form in ("({})", "{}.", "({}).")
-    )
+    markers = tuple(form.format(_label(path)) for form in ("({})", "{}.", "({})."))
     body = _squash(row.body)
     inner = (
         []
@@ -831,7 +841,7 @@ def _own_text(
         piece = text[span.start : min(span.end, limit)].strip()
         if not text[row_start : span.start].strip():
             # Only the text that opens the row can print the row's own marker.
-            piece = _without_own_marker(piece, path.rpartition("/")[2])
+            piece = _without_own_marker(piece, _label(path))
         if re.search(r"\w", piece) is None:
             continue
         if span.reason:
@@ -926,7 +936,7 @@ def _limiting_text(
     row = rows[path]
     reasons: tuple[str, ...] = ()
     if whole:
-        pieces = (_without_own_marker(row.body.strip(), path.rpartition("/")[2]),)
+        pieces = (_without_own_marker(row.body.strip(), _label(path)),)
     else:
         pieces, reasons = _own_text(path, rows)
     if not any(pieces):
@@ -1070,31 +1080,54 @@ def with_limiting_text(
 
 def one_row_for_each_place(
     unit: str, rows: Mapping[str, ActiveCorpusBodyRow]
-) -> tuple[str, dict[str, ActiveCorpusBodyRow]]:
-    """The unit's place in the law, and ``rows`` with one row for a place.
+) -> tuple[str, dict[str, ActiveCorpusBodyRow], tuple[str, ...]]:
+    """The unit's place in the law, ``rows`` with one row for a place, and the places
+    of which no row counts.
 
     A paragraph can be stored a second time, with an edition at the end of its
     address. At the unit's own place only the unit's row stands, under the address
     of the place. At another place the row without an edition stands; where it is
-    not stored, the row with an edition stays under its whole address.
+    not stored, a single row with an edition stays under its whole address. Of two
+    editions without it none stands: the corpus has the plain address for the text
+    that counts and no rule for choosing between the others.
     """
 
     own = place_in_the_law(unit)
+    places = {path: place_in_the_law(path) for path in rows}
+    editions = Counter(place for path, place in places.items() if place != path)
     placed = {
-        path: row
-        for path, row in rows.items()
-        if (place := place_in_the_law(path)) == path
-        or (place != own and place not in rows)
+        path: rows[path]
+        for path, place in places.items()
+        if place == path
+        or (place != own and place not in rows and editions[place] == 1)
     }
+    undecided = tuple(
+        place
+        for place, number in editions.items()
+        if place != own and place not in rows and number > 1
+    )
     if own == unit or unit not in rows:
-        return unit, placed
+        return unit, placed, undecided
     row = rows[unit]
     at = rows.get(own, row).row
     identity = replace(
         row.row, provision_file=at.provision_file, line_number=at.line_number
     )
     placed[own] = replace(row, row=identity)
-    return own, placed
+    return own, placed, undecided
+
+
+def _beside_or_above(places: Sequence[str], unit: str) -> tuple[str, ...]:
+    """The federal ``places`` that contain the unit or stand beside it in its section."""
+
+    depth = 4 if unit.startswith("us/statute/") else 5
+    section = "/".join(unit.split("/")[:depth])
+    return tuple(
+        place
+        for place in places
+        if f"{unit}/".startswith(f"{place}/")
+        or (place.startswith(f"{section}/") and not place.startswith(f"{unit}/"))
+    )
 
 
 def surrounding_context(
@@ -1129,8 +1162,9 @@ def surrounding_context(
         )
         if (row.row.citation_path + "/").startswith(top + "/")
     }
-    unit, rows = one_row_for_each_place(citation_path, rows)
-    return with_limiting_text(unit, rows, build(unit, rows))
+    unit, rows, undecided = one_row_for_each_place(citation_path, rows)
+    context = with_limiting_text(unit, rows, build(unit, rows))
+    return replace(context, undecided=_beside_or_above(undecided, unit))
 
 
 LIMITING_LABEL = "other text that can limit this unit"
@@ -1199,6 +1233,19 @@ _REFER_TO_LIMITS = """\
 """
 
 
+def _undecided_note(context: SurroundingContext, unit: str, demand: str) -> str:
+    """The places of which no row counts, for a text that calls the unit ``unit``."""
+
+    if not context.undecided:
+        return ""
+    return f"""
+Text around {unit} that is NOT SHOWN, because the corpus holds it in two or more
+editions and not without an edition, so that nothing says which one counts:
+{", ".join(context.undecided)}.
+It can limit {unit}. Do not state that {demand}.
+"""
+
+
 def _left_out_note(context: SurroundingContext) -> str:
     """The groups that are too long to give, by name and path."""
 
@@ -1252,6 +1299,7 @@ Text beside this unit that is NOT SHOWN, because it is too long or cannot be
 separated from other text: {left_out}.
 It can limit this unit. Do not state that no such limit exists.
 """
+    left_out += _undecided_note(context, "this unit", "no such limit exists")
     text = context.text
     if not text:
         return left_out
@@ -1353,6 +1401,8 @@ Surrounding context: NOT SHOWN. The source slice is one block of a manual page, 
         left_out = f"""
 
 Text beside the source slice that is NOT SHOWN, because it is too long or cannot be separated from other text: {left_out}. It can limit the slice. Do not state that the RuleSpec carries every limit."""
+    note = _undecided_note(context, "the slice", "the RuleSpec carries every limit")
+    left_out += f"\n{note.rstrip()}" if note else ""
     if not text:
         return left_out
     whats, blockings, wholes = [], [], []

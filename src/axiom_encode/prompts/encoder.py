@@ -10,6 +10,8 @@ reword guarded content only with a benchmark run.
 
 import re
 
+from axiom_encode.edition_address import place_in_the_law
+
 __version__ = 15
 
 SOURCE_SCOPE_PROTOCOL = """Source-scope protocol:
@@ -333,9 +335,8 @@ _SNAP_PAGE = re.compile(
 
 def requirement_mark_guidance(citation_path: str | None) -> str:
     """The instruction on requirement marks for a page on the list, else ``""``."""
-    return (
-        REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(citation_path or "") else ""
-    )
+    place = place_in_the_law(citation_path or "")
+    return REQUIREMENT_MARK_PROTOCOL if _SNAP_PAGE.fullmatch(place) else ""
 
 
 _REPOSITORY_CONTEXT = """
