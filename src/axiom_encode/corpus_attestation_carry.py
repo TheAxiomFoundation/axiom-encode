@@ -114,7 +114,8 @@ release objects' signatures, and from them:
      that of a section of the Code or of a federal rule that the module cites or
      looks up for imports, the path of another such text or, as a value of its
      own, of what holds it, or the path of an act that the unit was signed with
-     (``_new_rows_name``). A page may name its own document. A row that A held counts when the field had not the same words with the name;
+     (``_new_rows_name``). A page may name its own document. A row that A held
+     counts when the field had not the same words with the name;
    - no act that B adds, this one too, has the number of a section that one of
      these texts names, or a closed range that holds one of all these sections;
      and no target lies in a range of sections named there;
@@ -889,8 +890,10 @@ def _sections_named(text: str) -> tuple[set[str], list[tuple[int, int | None]]]:
     numbers = set(_LETTERED_NUMBER.findall(text))
     # "1071(a), (b), or (c), 1070" and "1071 (relating to loans) and 1070" are read
     # without what is in the brackets, and each bracket for itself without those in
-    # it: "(as defined in section 62(a))". Then "1071 (or 1070)" without the signs.
-    texts = [re.sub(r"[()]", " ", text)]
+    # it: "(as defined in section 62(a))". Then "1071 (or 1070)" without the signs,
+    # but not the mark of a list: "section 1071; (2) other pay".
+    marks = r"\((?:\d{1,2}|[A-Za-z]{1,5})\)"
+    texts = [re.sub(r"[()]", " ", re.sub(marks, " ", text))]
     while True:
         texts += re.findall(r"\(([^()]*)\)", text)
         outer = re.sub(r"\([^()]*\)", " ", text)

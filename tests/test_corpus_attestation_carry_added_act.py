@@ -535,6 +535,8 @@ def test_the_sections_that_a_text_names(tmp_path, words, carries):
         ("on the 1st, 2nd, 3rd and 21st day, $500a, 9.5a", set()),
         ("section 152 of title 26, 30 days", {"152"}),
         ("34 C.F.R. \u00a7 685.209", {"685.209"}),
+        ("section 1071; (2) pay, and (b) 20 U.S.C. 1072; (C) rent", {"1071", "1072"}),
+        ("section 1071 (or 1070), and (3) other pay", {"1071", "1070"}),
         ("section 10\u00ad98E", {"1098e"}),
         ("sections 1071; section 1072, or sections 1073", {"1071", "1072", "1073"}),
     ],
