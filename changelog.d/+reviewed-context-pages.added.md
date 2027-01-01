@@ -1,0 +1,1 @@
+A reviewed entry can name one more page of the release that limits a unit (`reviewed_context_pages.jsonl`). The encoder and every review get that page whole, beside the other text that can limit the unit. A changed text of the unit or of the page stops the unit. The list is empty, and a unit without an entry keeps its input.

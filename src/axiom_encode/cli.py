@@ -387,6 +387,7 @@ from .harness.proof_validator import (
     validate_rulespec_proofs,
 )
 from .harness.repair_answer import RULES_SHARED_TEXT
+from .harness.reviewed_context_pages import ReviewedContextPageError
 from .harness.same_case_execution import (
     UNUSED_RECORD_ATTR,
     bind_execution_overlay_origin,
@@ -4317,7 +4318,8 @@ def main():
             "Target checks before any model call: 'enforce' blocks empty or "
             "punctuation-only extraction gaps and repealed targets; nonempty "
             "heading findings remain advisory. 'report' makes every check "
-            "advisory (default: enforce)"
+            "advisory, except the stop on a reviewed context page that cannot be "
+            "given (default: enforce)"
         ),
     )
     encode_parser.add_argument(
@@ -49283,6 +49285,8 @@ def _evaluate_encode_pre_encode_gate(
         incomplete_context = _surrounding_context.surrounding_context(
             source_unit.requested, corpus_release
         ).incomplete
+    except ReviewedContextPageError as exc:
+        incomplete_context = exc
     except Exception:  # noqa: BLE001 - the first try reports this failure
         return None, None
     gate = evaluate_pre_encode_gate(

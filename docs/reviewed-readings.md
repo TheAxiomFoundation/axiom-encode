@@ -247,6 +247,46 @@ the text make no other text. A unit without an entry has no such block in its pr
 The answers come back as issues of the review; no code reads them for a point. The four
 reviewers of `validate` get no source excerpt of their own and no entries.
 
+## Reviewed context pages
+
+A unit's limit can stand on another page of the release that no rule for the text around a
+unit finds, for example in another part of the manual. An entry in
+`src/axiom_encode/harness/data/reviewed_context_pages.jsonl` names that page for one unit. The
+encoder and every review of the unit then get the page's row, whole, under the same instructions
+as the other text that can limit the unit. A page that already stands there is not repeated. The entry holds no source text and settles no
+demand of any check. A unit without an entry keeps its input, byte for byte.
+
+| Field | Meaning |
+|---|---|
+| `citation_path`, `source_text_sha256` | The corpus path of the unit and the digest of its text, without outer whitespace and with `\n` line ends. |
+| `page_citation_path`, `page_text_sha256` | The same two for the page. It belongs to the jurisdiction of the unit, and neither path contains the other. |
+| `physical_start`, `length` | The place of the words of the limit in the page's text, in characters. They tell the next reviewer what to look for. The prompts give the whole page and do not point at the words. |
+| `reason` | How those words limit the unit. No prompt shows it. |
+| `author`, `reviewer`, `reviewed_at`, `review_evidence` | As above. |
+
+`scripts/reviewed_reading_digest.py` prints digests and places. It keeps `\r\n`, so give it a
+copy with `\n` line ends. Name the smallest row that states the limit: all pages of one unit
+together have at most 20,000 characters.
+
+A changed text, a repealed page, or a unit whose own manual page is too long to show stops the
+encode and the review, with the name of the page. This is stricter than the other lists, which
+show nothing then: a module written without the page could lose the limit in silence. The
+pre-encode gate records the stop as `context_incomplete`, in each mode, and a queue goes on with
+the next unit. After a change, a reviewer reads both texts again and renews the entry. A page
+that is too long must be split in the corpus. A list that cannot be
+read stops every encode and every review.
+
+A pending entry adds nothing. An entry holds for exactly its path. A path that names no unit has
+no effect, and nothing reports it, so check the path against the release. A unit that is cut out
+of a stored row, or put together from the rows below it, can't have an entry: its text is no row
+of the release, so the run always stops.
+An entry for the stored row doesn't reach the units that are cut out of it. An entry about an
+amount that only another page states does not help: no check accepts an amount because the page
+is given.
+
+Add an entry only when two readers find that the words limit the unit. Run
+`uv run pytest tests/test_reviewed_context_pages.py` before you accept a review.
+
 ## Numbers that only name something
 
 A `no_amount` entry quotes the exact clause, including any square brackets.

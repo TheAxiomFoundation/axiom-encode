@@ -4,7 +4,8 @@ See docs/design/encode-failure-classes.md. Each check reads only data the
 encoder already resolved for the target (its corpus source unit, the RuleSpec
 checkout, and the corpus release). ``enforce`` checks stop an encode in the
 default ``enforce`` mode; ``report`` checks only record a finding. In
-``report`` mode every check is advisory.
+``report`` mode every check is advisory, except the stop on a reviewed context
+page (``reviewed_context_pages``).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from ..source_text_signals import (
     rule_signal_outside_contents_entries,
     text_outside_contents_entries,
 )
+from .reviewed_context_pages import ReviewedContextPageError
 from .surrounding_context import IncompleteContext
 
 PRE_ENCODE_GATE_SCHEMA = "axiom-encode/pre-encode-gate/v1"
@@ -352,13 +354,15 @@ def evaluate_pre_encode_gate(
     repealed_reason: str | None = None,
     rulespec_checkout_root: Path | None = None,
     corpus_row_exists: Callable[[str], bool] | None = None,
-    incomplete_context: IncompleteContext | None = None,
+    incomplete_context: IncompleteContext | ReviewedContextPageError | None = None,
 ) -> GateResult:
     """Run the v1 checks on one resolved target.
 
     ``source`` is ``None`` when the resolver refused the target as repealed;
     ``repealed_reason`` then carries the resolver's message.
-    ``incomplete_context`` says why the text around the target cannot be given.
+    ``incomplete_context`` says why the text around the target cannot be given. A
+    reviewed page that cannot be given blocks in each mode: the encode itself would
+    stop on it, and without this record as an error of the whole run.
     """
 
     if mode not in PRE_ENCODE_GATE_MODES:
@@ -406,7 +410,17 @@ def evaluate_pre_encode_gate(
             )
         )
 
-    if incomplete_context is not None:
+    if isinstance(incomplete_context, ReviewedContextPageError):
+        findings.append(
+            _finding(
+                CHECK_CONTEXT_INCOMPLETE,
+                mode="enforce",
+                reason=str(incomplete_context),
+                evidence=(incomplete_context.page,),
+                subclass="content",
+            )
+        )
+    elif incomplete_context is not None:
         findings.append(
             _finding(
                 CHECK_CONTEXT_INCOMPLETE,
