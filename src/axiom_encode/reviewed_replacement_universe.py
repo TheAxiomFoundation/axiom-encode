@@ -51,8 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final, Iterable, Mapping
 
+from .assembled_programs import is_assembled, needs_the_other_composer
 from .dated_rule_join import DatedRuleJoinError
-from .program_assemble import is_assembled, needs_the_other_composer
 from .program_year_join import check_composed_program, stage_joined_checkout
 
 # --- The switch. ON. ----------------------------------------------------------

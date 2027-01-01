@@ -71,6 +71,7 @@ from axiom_oracles.bridges.registry import (
     load_policyengine_registry,
 )
 
+from axiom_encode.assembled_programs import is_assembled, needs_the_other_composer
 from axiom_encode.bare_structure import bare_outline, mask_bare_labels
 from axiom_encode.checks import (
     IssueSubject,
@@ -189,7 +190,6 @@ from axiom_encode.numeric_equality import (
     proper_fraction_value,
     rulespec_numeric_values_equal,
 )
-from axiom_encode.program_assemble import is_assembled, needs_the_other_composer
 from axiom_encode.program_year_join import (
     check_composed_program,
     composed_program_roots,
