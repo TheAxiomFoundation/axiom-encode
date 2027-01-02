@@ -18,6 +18,7 @@ from ..generalist_review_chunks import _marked_block
 from . import (
     answered_elsewhere,
     arithmetic_step,
+    clause_readings,
     decided_elsewhere,
     proven_readings,
 )
@@ -39,6 +40,7 @@ EXTRA = {
     "hypothetical": "",
     "answered_elsewhere": "answered_by",
     "arithmetic_step": "step",
+    "clause_reading": "parts",
     "joint_condition": "pair",
     "replaced_wording": "replaced_by",
     "fixed_by_law": "fixed_by",
@@ -47,11 +49,12 @@ EXTRA = {
     "amount_row": "signs",
     "no_amount": "numbers",
 }
-# These settle one condition and hold questions for the reviewer.
+# These entries have fixed questions for the reviewer.
 ASKS = {
     "answered_by": answered_elsewhere,
     "decided_by": decided_elsewhere,
     "step": arithmetic_step,
+    "parts": clause_readings,
 }
 
 
@@ -627,7 +630,8 @@ def matching(cite, text, *, joined=False, numbers=False):
     return tuple(
         r
         for r in applying(cite, text)
-        if (r["reading"] in ("joined_words", "amount_row")) == joined
+        if r["reading"] != "clause_reading"
+        and (r["reading"] in ("joined_words", "amount_row")) == joined
         and (r["reading"] == "no_amount") == numbers
     )
 
@@ -1249,6 +1253,9 @@ def explain(issues, failures):
     for _cite, row in failures:
         if "answered_by" in row:
             # The finding itself says it, for the entry's own place.
+            continue
+        if row["reading"] == "clause_reading":
+            clause_readings.explain(issues, row)
             continue
         words = " or ".join(" ".join(g) for g in row.get("operand_words", ()))
         if "decided_by" in row:
