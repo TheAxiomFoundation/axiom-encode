@@ -1,3 +1,7 @@
+## 0.2.2594
+
+- Report reviewed candidate promotions to live-run telemetry (#2213)
+
 ## 0.2.2593
 
 - Give Codex the long time limits from 2,500 characters of source and findings (#3531)
