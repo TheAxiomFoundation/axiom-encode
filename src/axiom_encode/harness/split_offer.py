@@ -38,6 +38,7 @@ from typing import Any, Final
 
 import yaml
 
+from ..edition_address import file_at_its_place, place_in_the_law
 from ..formula_tokens import formula_identifiers
 from ..replacement_check import (
     ReplacementCheckError,
@@ -138,11 +139,12 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def _unit_labels(unit: str, title: str | None, number: str) -> tuple[str, ...] | None:
     """The labels of ``unit`` below the section ``number``, or ``None``.
 
-    ``us/regulation/7/273/5/b/1`` has ``("b", "1")`` below ``273.5``. ``None``:
-    the number is another section, or the title is another title.
+    ``us/regulation/7/273/5/b/1`` has ``("b", "1")`` below ``273.5``, also with an
+    edition at its end. ``None``: the number is another section, or the title is
+    another title.
     """
 
-    parts = unit.lower().split("/")
+    parts = place_in_the_law(unit).lower().split("/")
     if title is not None and (len(parts) < 3 or parts[2] != title):
         return None
     for end in range(4, len(parts) + 1):
@@ -299,7 +301,8 @@ def _held_modules(root: Path, section: PurePosixPath, unit: PurePosixPath) -> li
     """The files that a split of ``section`` with a module at ``unit`` excludes.
 
     The section and the unit, each module between them, their companions, and
-    every module below the unit. The paths are relative to ``root``.
+    every module below the unit, or below its place when the unit has an edition.
+    The paths are relative to ``root``.
     """
 
     stems = [unit.with_suffix("")]
@@ -311,11 +314,13 @@ def _held_modules(root: Path, section: PurePosixPath, unit: PurePosixPath) -> li
         for suffix in (".yaml", ".test.yaml")
         if (path := root / f"{stem}{suffix}").exists() or path.is_symlink()
     ]
-    below = root / stems[0]
-    if below.is_symlink() or below.is_dir():
-        held += [
-            path.relative_to(root).as_posix() for path in sorted(below.rglob("*.yaml"))
-        ]
+    place = file_at_its_place(root / unit).with_suffix("")
+    for below in dict.fromkeys((root / stems[0], place)):
+        if below.is_symlink() or below.is_dir():
+            held += [
+                path.relative_to(root).as_posix()
+                for path in sorted(below.rglob("*.yaml"))
+            ]
     return held
 
 

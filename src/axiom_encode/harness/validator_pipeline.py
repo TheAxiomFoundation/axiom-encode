@@ -22006,7 +22006,7 @@ def repair_copied_cross_reference_summary(
     statute_path = (
         _statute_path_parts_for_file(rules_file, policy_repo_path)
         if policy_repo_path is not None
-        else _statute_path_parts_for_any_file(rules_file)
+        else _statute_path_parts_for_draft(rules_file, module)
     )
     if statute_path is None:
         return content, []
@@ -22076,15 +22076,21 @@ def _remove_summary_subsection_body(
     return repaired, True
 
 
-def _statute_path_parts_for_any_file(
-    rules_file: Path,
+def _statute_path_parts_for_draft(
+    rules_file: Path, module: Mapping[str, Any]
 ) -> tuple[str, str, tuple[str, ...]] | None:
-    parts = file_at_its_place(rules_file.resolve(strict=False)).parts
-    for index, part in enumerate(parts):
-        if part != "statutes":
-            continue
-        return _statute_path_parts_from_relative_parts(tuple(parts[index:]))
-    return None
+    """Title, section and fragments for a draft, which stands in no jurisdiction's
+    folder: the source row that it names says whose statute it is."""
+    parts = rules_file.resolve(strict=False).parts
+    if "statutes" not in parts:
+        return None
+    verification = module.get("source_verification")
+    source = verification if isinstance(verification, Mapping) else {}
+    jurisdiction = str(source.get("corpus_citation_path") or "").partition("/")[0]
+    place = file_at_its_place(
+        Path("/", jurisdiction, *parts[parts.index("statutes") :])
+    ).parts
+    return _statute_path_parts_from_relative_parts(place[place.index("statutes") :])
 
 
 def _statute_path_parts_from_relative_parts(
@@ -45293,7 +45299,9 @@ class ValidatorPipeline:
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for import_item in self._extract_import_items(content):
-            import_parts = self._normalized_import_parts(import_item)
+            import_parts = self._normalized_import_parts(
+                place_in_the_law(import_item.partition("#")[0])
+            )
             if len(import_parts) < 3 or import_parts[0] != "statutes":
                 continue
             if import_parts[:3] == current_section_parts:

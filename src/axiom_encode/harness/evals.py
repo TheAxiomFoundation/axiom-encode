@@ -75,7 +75,7 @@ from axiom_encode.constants import (
     RULESPEC_FILE_SUFFIX,
     RULESPEC_TEST_FILE_SUFFIX,
 )
-from axiom_encode.edition_address import file_at_its_place, place_in_the_law
+from axiom_encode.edition_address import place_in_the_law
 from axiom_encode.encode_timing import (
     PHASE_ARTIFACT_REPAIR,
     PHASE_CANDIDATE_VALIDATION,
@@ -7570,11 +7570,11 @@ def select_context_files(
     max_files: int = 6,
 ) -> list[Path]:
     """Select canonical implementation precedent files for repo-augmented evals."""
-    parts = (
-        citation
-        if isinstance(citation, CitationParts)
-        else parse_usc_citation(citation)
-    )
+    if isinstance(citation, CitationParts):
+        parts = place = citation
+    else:
+        parts = parse_usc_citation(citation)
+        place = parse_usc_citation(place_in_the_law(citation))
     repo_root = Path(policy_root)
     statutes_root = validate_rulespec_context_directory(
         repo_root / "statutes",
@@ -7582,8 +7582,8 @@ def select_context_files(
     )
     if statutes_root is None:
         return []
-    title = normalize_rulespec_path_segment(parts.title)
-    section = normalize_rulespec_path_segment(parts.section)
+    title = normalize_rulespec_path_segment(place.title)
+    section = normalize_rulespec_path_segment(place.section)
     section_root = validate_rulespec_context_directory(
         statutes_root / title / section,
         repo_root,
@@ -10860,10 +10860,10 @@ def _select_child_fragment_context_files(
     citation: str, policy_root: Path
 ) -> list[Path]:
     """Select existing child RuleSpecs when encoding an aggregate parent fragment."""
-    target_rel = _target_rel_for_eval_identifier(citation)
+    target_rel = _target_rel_for_eval_identifier(place_in_the_law(citation))
     if target_rel is None:
         return []
-    child_root = policy_root / file_at_its_place(target_rel).with_suffix("")
+    child_root = policy_root / target_rel.with_suffix("")
     validated_child_root = validate_rulespec_context_directory(
         child_root,
         policy_root,
@@ -20318,9 +20318,16 @@ def _citation_match_points_to_other_act(source_text: str, match_end: int) -> boo
     )
 
 
+def _import_target_at_its_place(import_target: str) -> str:
+    """The import target without the output that it names and without its edition."""
+    return place_in_the_law(import_target.strip().strip("\"'").split("#", 1)[0])
+
+
 def _citation_example_suffix(import_target: str) -> str:
     """Return identifier-style suffix for a cited import target."""
-    normalized = _normalize_prompt_import_target(import_target)
+    normalized = _normalize_prompt_import_target(
+        _import_target_at_its_place(import_target)
+    )
     parts = [part for part in normalized.split("/") if part]
     if len(parts) >= 3 and parts[0] == "statutes":
         return "_".join(parts[2:])
@@ -20329,7 +20336,9 @@ def _citation_example_suffix(import_target: str) -> str:
 
 def _citation_example_suffixes(import_target: str) -> list[str]:
     """Return exact and ancestor identifier suffixes for a cited import target."""
-    normalized = _normalize_prompt_import_target(import_target)
+    normalized = _normalize_prompt_import_target(
+        _import_target_at_its_place(import_target)
+    )
     parts = [part for part in normalized.split("/") if part]
     if len(parts) < 3 or parts[0] != "statutes":
         return [_citation_example_suffix(import_target)]
@@ -20372,8 +20381,7 @@ class _StatuteCitation:
 
 def _import_target_to_statute_citation(import_path: str) -> _StatuteCitation | None:
     """Infer a statute section citation from a RuleSpec import target."""
-    normalized = import_path.strip().strip("\"'")
-    normalized = normalized.split("#", 1)[0].strip().strip("/")
+    normalized = _import_target_at_its_place(import_path).strip().strip("/")
     if ":" in normalized:
         maybe_prefix, rest = normalized.split(":", 1)
         if re.fullmatch(r"[a-z][a-z0-9-]*", maybe_prefix) and rest:

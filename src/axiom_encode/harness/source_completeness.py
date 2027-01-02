@@ -2047,10 +2047,10 @@ class _CfrCitation:
         return self.title, self.part, self.section
 
 
-def _last_segment_of_place(corpus_citation_path: str) -> str:
-    """The unit's own section or paragraph, without the edition of its address."""
+def _last_segment_of_place(address: str) -> str:
+    """The section or paragraph that an address names last, without its edition."""
 
-    return place_in_the_law(corpus_citation_path.rstrip("/")).rsplit("/", 1)[-1]
+    return place_in_the_law(address.rstrip("/")).rsplit("/", 1)[-1]
 
 
 def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None:
@@ -15729,7 +15729,7 @@ def _reason_identifies_blocker(
     """Bind a typed blocker to the legal section or concept named in prose."""
 
     target_path, _separator, symbol = blocker.partition("#")
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     target_instrument = _citation_instrument_identity(target_path)
     corpus_instrument = (
         _citation_instrument_identity(corpus_citation_path)
@@ -15794,7 +15794,7 @@ def _source_scope_identifies_blocker(
     ):
         return False
     target_path = blocker.partition("#")[0]
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     references = tuple(
         match
         for match in _EXPLICIT_LEGAL_SECTION_REFERENCE.finditer(source_scope_text)

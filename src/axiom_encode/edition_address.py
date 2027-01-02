@@ -18,7 +18,7 @@ _WITH_EDITION = re.compile(
     + _EDITION
 )
 _FILE_WITH_EDITION = re.compile(
-    r"(?P<place>(?:.*/)?(?<!us-[a-z]{2}/)"
+    r"(?P<place>(?:.*/)?us/"
     rf"(?:statutes/[0-9]+[a-z]?|regulations/[0-9]+-cfr){_LABELS}){_EDITION}"
     r"(?P<suffix>(?:\.test)?\.ya?ml|)",
     flags=re.DOTALL,
@@ -39,13 +39,14 @@ def place_in_the_law(address: str) -> str:
 def own_address_as_place(text: str, address: str) -> str:
     """``text`` with the unit's own address in it written without its edition.
 
-    The address of another edition, and the one without an edition, stay as they are.
+    The address of another edition, the one without an edition, and an address that
+    goes on behind the edition (``/i``) stay as they are.
     """
 
     place = place_in_the_law(address)
     if place == address:
         return text
-    return re.sub(rf"(?<![\w:/-]){re.escape(address)}(?![\w-])", place, text)
+    return re.sub(rf"(?<![\w:/-]){re.escape(address)}(?![\w/-])", place, text)
 
 
 def labels_at_their_place(address: str, labels: tuple[str, ...]) -> tuple[str, ...]:
@@ -58,6 +59,9 @@ def labels_at_their_place(address: str, labels: tuple[str, ...]) -> tuple[str, .
 
 def file_at_its_place(path: Path) -> Path:
     """The path that a federal rule file has without the edition in its name.
+
+    The path has to name the jurisdiction (``us/statutes/…``): a State can have the
+    same title numbers.
 
     For reading the title, section and paragraph out of a path, and for finding the
     rule files below it. No file has to be there.

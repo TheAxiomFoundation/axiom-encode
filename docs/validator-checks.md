@@ -2167,17 +2167,29 @@ references to the unit's own section. Module:
 [`src/axiom_encode/edition_address.py`](../src/axiom_encode/edition_address.py).
 
 - Only `--edition-YYYY-MM` is read so, only once and only at the end of the address
-  of a federal statute or regulation, or of its rule file.
+  of a federal statute or regulation, or of its rule file. An address that goes on
+  behind it (`…/b/1--edition-2026-04/i`) is read as it is written. The path of a rule
+  file has to name the jurisdiction, `us/statutes/…` or `us/regulations/…`. The path of
+  a draft doesn't, and there the draft's source row names it.
 - Whatever compares, stores or counts addresses takes the whole address. An import, a
   [reviewed entry](reviewed-readings.md) or a carried signature for one of the two
   addresses never counts for the other.
 - The encoder and the reviewers also get the text around a unit: the words above it and
-  the paragraphs that can limit it. It has one row for a place in the law. At the
+  the paragraphs that can limit it. It has at most one row for a place. At the
   unit's own place that is the unit's row. At another place it is the row without an
-  edition; where that one isn't stored, a row with an edition stands under its whole
-  address.
+  edition; where that one isn't stored, a single row with an edition stands there under
+  its whole address, beside the unit and where a text names its paragraph. It is no part
+  of the text above a unit.
+- Where another place is stored in two or more editions and not without one, none of
+  them counts. The corpus gives the plain address to one version of a text and has no
+  rule on which of the others counts (axiom-corpus, `schema/citation-path.v1.md`,
+  section 4.0). The prompts of the encoder and the reviewer name each such place that
+  contains the unit or stands beside it in its section, and say that nothing says which
+  one counts. Where such a place contains the unit, the check on start days takes the
+  text above as unread.
 - The rule files below `…/b/1/` are also the files below `…/b/1--edition-2026-04`, for
-  the prompt and for the checks that compare a file with the files below it.
+  the prompt, for the checks that compare a file with the files below it, and for the
+  split of a section.
 
 ## Paragraphs after a finished sentence on the same line
 

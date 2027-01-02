@@ -5132,7 +5132,7 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
             )
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
-        place, rows = one_row_for_each_place(corpus_citation_path, rows)
+        place, rows, _undecided = one_row_for_each_place(corpus_citation_path, rows)
         # `us/regulation/<title>/<part>/<section>` has five parts.
         if not all(
             path in rows and rows[path].body for path in parents if path.count("/") >= 4
@@ -5281,7 +5281,9 @@ def _texts_above(
             )
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
-        place, rows = one_row_for_each_place(corpus_citation_path, rows)
+        place, rows, undecided = one_row_for_each_place(corpus_citation_path, rows)
+        if any(f"{place}/".startswith(f"{path}/") for path in undecided):
+            return None
         above = ancestor_texts(place, rows)
         # Also an ancestor that only its printed number states, and one whose row
         # has a heading and no text.
