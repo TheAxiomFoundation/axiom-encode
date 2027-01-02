@@ -1,3 +1,10 @@
+## 0.2.2595
+
+- Name the new paragraphs that replace an old file (#3544)
+- Read a U.S. Code list with "or" before its last section as references (#3508)
+- Carry a signed file when a cited text has moved or its source relations rest on the same texts (#3498)
+- Give each try at installing CI's dependencies a time limit (#3532)
+
 ## 0.2.2594
 
 - Report reviewed candidate promotions to live-run telemetry (#2213)
