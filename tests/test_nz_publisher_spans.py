@@ -218,16 +218,16 @@ def test_label_joined_to_an_on_the_next_line_is_excused(gap, word):
     assert _values(body, [[0, 1, "label"]]) == [40]
 
 
-def test_only_a_label_mark_at_a_line_break_excuses_a_number_read_with_an():
+def test_label_needs_a_line_break_and_reference_can_end_before_one():
     same_line = "Pay 20 an hour."
     assert 240 in _values(same_line, _spans(same_line, ("20", "label")))
     reference = "Kite 20\nAn operator waits."
-    assert 240 in _values(reference, _spans(reference, ("20", "intref")))
+    assert 240 not in _values(reference, _spans(reference, ("20", "intref")))
 
 
-def test_reference_read_with_an_on_its_line_stays_demanded():
+def test_reference_read_with_an_on_its_line_needs_a_mark():
     body = "This applies if there is in force under section 20 an order about kites."
-    assert 240 in _values(body, _spans(body, ("section 20", "intref")))
+    assert 240 not in _values(body, _spans(body, ("section 20", "intref")))
     # Without marks evaluation demands it too, and validation, which removes
     # the reference before it reads the numbers, does not.
     occurrences, analysis = _demand(body, None)
