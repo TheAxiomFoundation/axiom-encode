@@ -1,0 +1,1 @@
+A reviewed entry for a line that opens a list (`answered_elsewhere`, `opening`) can now stand for "if the individual is:" where the clause speaks of this individual, as in "Paragraph (2) shall not apply to an individual if the individual is:". A `names_a_class` entry now also settles a number word that stands whole inside its phrase, such as "one" in "one of the following ways".

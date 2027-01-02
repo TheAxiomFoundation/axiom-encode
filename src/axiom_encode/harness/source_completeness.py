@@ -12047,6 +12047,7 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
+        extract_numeric_grounding_occurrences,
     )
     # A condition that other modules decide says nothing about a formula.
     if any(
