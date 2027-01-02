@@ -155,6 +155,130 @@ def test_a_third_year_beside_two_declared_ones_is_refused(program: Program) -> N
     assert any("every module of that year" in reason for reason in reasons[1:])
 
 
+def test_a_pages_years_are_joined_only_when_loaded(program: Program) -> None:
+    _both(program)
+    program.file("table-three", _since(_usd("part", "14"), *THIRD))
+    place = f"{MANUAL}/root#allowance"
+    said = {"type": "delegates", "target": place}
+    gives = {"name": "gives", "kind": "source_relation", "source_relation": said}
+    program.file("root", gives, _usd("allowance", "0"), _usd("out", "allowance"))
+    said = {"type": "sets", "target": place, "value": f"{MANUAL}/page#amount"}
+    said["basis"] = {"delegation": f"{MANUAL}/root#gives"}
+    sets = {"name": "sets", "kind": "source_relation", "source_relation": said}
+    imports = ("root", "table-one", "table-three")
+    program.file("page", sets, _usd("amount", "part"), imports=imports[:2])
+    omitted = (
+        f"set {place}: {MANUAL}/page sets it, and the program doesn't load that page: "
+        "load it"
+    )
+    assert program.reasons() == [omitted]
+    program.file("page", sets, _usd("amount", "part"), imports=imports)
+    assert program.reasons() == [omitted]
+    program.map(roots=("root", "page"))
+    assert program.reasons()[0].startswith(
+        "years .axiom/dated-rule-series.json: the declared years are not one rule: "
+        "part is defined in series"
+    )
+
+
+@pytest.mark.parametrize("year", ["one", "two"])
+def test_a_page_can_cite_either_years_delegation(program: Program, year: str) -> None:
+    _both(program)
+    place = f"{MANUAL}/root#allowance"
+    program.file("root", _usd("allowance", "0"), _usd("out", "allowance"))
+    for table, days in (("table-one", FIRST), ("table-two", SECOND)):
+        record = {"type": "delegates", "target": place}
+        gives = {"name": "gives", "kind": "source_relation", "source_relation": record}
+        program.file(table, gives, _since(_usd("part", "5"), *days))
+    said = {
+        "type": "sets",
+        "target": place,
+        "value": f"{MANUAL}/page#amount",
+        "basis": {"delegation": f"{MANUAL}/table-{year}.yaml#gives"},
+    }
+    sets = {"name": "sets", "kind": "source_relation", "source_relation": said}
+    program.file("page", sets, _usd("amount", "5"), imports=("root", "table-one"))
+    program.map(roots=("root", "page"))
+    result = program.assemble()
+    assert result.refusals == []
+    assert f"{MANUAL}/table-{year}" in result.report["scope"]
+
+
+ADDRESS_SUFFIXES = [("", ""), (".yaml", ".yaml"), ("", ".yaml"), (".yaml", "")]
+
+
+def _relation_refusal(name: str, why: str) -> str:
+    return (
+        "years .axiom/dated-rule-series.json: the declared years are not one rule: "
+        f"{MANUAL}/table-two#{name} is a source relation that no module for "
+        f"{FIRST[0]} to {FIRST[1]} has: {why}"
+    )
+
+
+@pytest.mark.parametrize(("first", "second"), ADDRESS_SUFFIXES)
+def test_repeated_restatements_use_the_joined_parameter(
+    program: Program, first: str, second: str
+) -> None:
+    _both(program)
+    for table, days, suffix in (
+        ("table-one", FIRST, first),
+        ("table-two", SECOND, second),
+    ):
+        amount = _since(_usd("part", "5", kind="parameter"), *days)
+        said = {
+            "type": "restates",
+            "target": f"{MANUAL}/law{suffix}#cap",
+            "value": f" {MANUAL}/{table}#part ",
+        }
+        same = {"name": "same", "kind": "source_relation", "source_relation": said}
+        program.file(table, same, amount)
+    if first != second:
+        why = "a relation that only a later period states would also apply before it"
+        # Without the join the engine also reads the second year's rule by the first's address.
+        assert program.reasons()[:1] == [_relation_refusal("same", why)]
+        return
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["years"][0]["joined_rules"] == ["part"]
+
+
+@pytest.mark.parametrize(("first", "second"), ADDRESS_SUFFIXES)
+def test_repeated_setters_compare_the_address_of_the_delegation(
+    program: Program, first: str, second: str
+) -> None:
+    _both(program)
+    place = f"{MANUAL}/root#allowance"
+    record = {"type": "delegates", "target": place}
+    gives = {"name": "gives", "kind": "source_relation", "source_relation": record}
+    law = _usd("allowance", "0"), _usd("out", "allowance")
+    program.file("root", gives, *law, imports=("table-one",))
+    earlier = {"delegation": f"{MANUAL}/root{first}#gives"}
+    later = {"delegation": f"{MANUAL}/root{second}#gives"}
+    for table, days, basis in (
+        ("table-one", FIRST, earlier),
+        ("table-two", SECOND, later),
+    ):
+        said = {
+            "type": "sets",
+            "target": place,
+            "value": f"{MANUAL}/{table}#part",
+            "basis": basis,
+        }
+        sets = {"name": "sets", "kind": "source_relation", "source_relation": said}
+        program.file(table, sets, _since(_usd("part", "5"), *days))
+    if first != second:
+        why = f"{MANUAL}/table-one#sets differs in basis ({later} against {earlier})"
+        # Without the join the two setters also compete for the same rule. Both pages are
+        # loaded, so neither counts as left out.
+        refused, *others = program.reasons()
+        assert refused == _relation_refusal("sets", why)
+        assert not any("sets it too" in other for other in others)
+        return
+    result = program.assemble()
+    assert result.refusals == []
+    assert result.report["years"][0]["joined_rules"] == ["part"]
+
+
 @pytest.mark.parametrize("own", [None, b"another join\n"])
 def test_the_build_has_to_join_by_the_same_code(program: Program, own) -> None:
     _both(program)
