@@ -34637,6 +34637,10 @@ def _companion_test_issues(
             )
         )
 
+    # A yearly amount that an agency works out and prints, for every demand on its sentence.
+    answered_printed = answered_elsewhere.Printed(
+        readings, source_text, unmet=unmet_readings
+    )
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -34702,6 +34706,8 @@ def _companion_test_issues(
                 formula_output_binding_details[branch] = source_binding_detail
             if absorbed_demand_sink is not None:
                 absorbed_demand_sink.append((branch, None))
+            continue
+        if answered_printed.frees_clause(branch):
             continue
         source_excerpt = _bounded_source_feedback_excerpt(branch.text)
         source_location = f"characters {branch.start}:{branch.end}"
@@ -34791,7 +34797,7 @@ def _companion_test_issues(
                 f"{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
-                "paragraph number.",
+                "paragraph number." + answered_printed.advice([branch]),
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
@@ -34818,7 +34824,10 @@ def _companion_test_issues(
         )
     )
     answered_numbers = answered_elsewhere.Places(
-        readings, "case_at_number", unmet=unmet_readings
+        readings,
+        "case_at_number",
+        unmet=unmet_readings,
+        also=answered_printed.frees_size if answered_printed else None,
     )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
@@ -35070,6 +35079,9 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                 )
                 + answered_numbers.advice(
+                    value for _branch, value in missing_boundaries
+                )
+                + answered_printed.advice(
                     value for _branch, value in missing_boundaries
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
@@ -35753,7 +35765,11 @@ def _companion_test_issues(
             # A condition has its answer elsewhere only if no pair of this file fits it.
             # It stays on the list until here, so that no other one gets its pair.
             answered_pairs = answered_elsewhere.Places(
-                readings, "pair", "opening", unmet=unmet_readings
+                readings,
+                "pair",
+                "opening",
+                unmet=unmet_readings,
+                also=answered_printed.frees_condition if answered_printed else None,
             )
             still_open = tuple(
                 branch
@@ -35847,7 +35863,8 @@ def _companion_test_issues(
                             *formula_environment,
                         },
                     )
-                    + answered_pairs.advice(missing_exception_branches),
+                    + answered_pairs.advice(missing_exception_branches)
+                    + answered_printed.advice(missing_exception_branches),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
                     expected="same-period positive/blocking case pair",
@@ -35974,12 +35991,14 @@ def _companion_test_issues(
             )
         )
     for branch, direction in missing_rounding_formula:
+        if answered_printed.frees_clause(branch):
+            continue
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:tests] A source-stated "
                 f"{direction} rounding rule at "
                 f"{_branch_citation(corpus_citation_path, branch)} is absent from "
-                "the principal formula.",
+                "the principal formula." + answered_printed.advice([branch]),
                 check=CHECK_TESTS_ROUNDING_FORMULA_ABSENT,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected=f"{direction} rounding in the principal formula",
@@ -35987,7 +36006,11 @@ def _companion_test_issues(
                 evidence=branch.text,
             )
         )
-    missing_rounding_tests = _unmatched_evidence_obligations(rounding_witnesses)
+    missing_rounding_tests = tuple(
+        obligation
+        for obligation in _unmatched_evidence_obligations(rounding_witnesses)
+        if not answered_printed.frees_clause(obligation[0])
+    )
     if missing_rounding_tests:
         rendered = ", ".join(
             _branch_citation(corpus_citation_path, branch)
@@ -36016,7 +36039,10 @@ def _companion_test_issues(
                 "removes this demand — declare `module.deferred_outputs: "
                 "[{output: <namespaced branch output>, reason: <names the exact "
                 "missing dependency citations>}]` instead of encoding a "
-                "speculative mechanism.",
+                "speculative mechanism."
+                + answered_printed.advice(
+                    branch for branch, _direction in missing_rounding_tests
+                ),
                 check=CHECK_TESTS_ROUNDING_UNWITNESSED,
                 subject=_branch_subject(
                     corpus_citation_path, missing_rounding_tests[0][0]
@@ -36025,6 +36051,7 @@ def _companion_test_issues(
                 found=f"missing at {rendered}",
             )
         )
+    issues.extend(answered_printed.notes())
     return issues
 
 

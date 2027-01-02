@@ -460,7 +460,7 @@
       "severity": "important",
       "site": "axiom_encode/harness/answered_elsewhere.py:notes",
       "title": "A reviewed entry says that this place has its answer elsewhere",
-      "why": "The check asks here for a pair of cases, or for a case at a printed number, that this file can't have. A reviewed entry names where the answer stands, and its questions are for a reviewer of this file."
+      "why": "The check asks here for a pair of cases, for a case at a printed number or for a calculation that this file can't have. A reviewed entry names where the answer stands, and its questions are for a reviewer of this file."
     },
     {
       "category": "complete-source-unit:tests",
