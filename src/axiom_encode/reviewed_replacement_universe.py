@@ -2811,6 +2811,7 @@ def recheck_determinism(
 
 COMPOSER_ATTESTATION: Final = "runtime-attestation.json"
 COMPOSER_ATTESTATION_SCHEMA: Final = "axiom-encode/trusted-axiom-compose/v1"
+COMPOSER_ATTESTATION_MAX_BYTES: Final = 1024 * 1024
 _SHA1_TEXT = re.compile(r"[0-9a-f]{40}")
 _SHA256_TEXT = re.compile(r"[0-9a-f]{64}")
 
@@ -2857,11 +2858,19 @@ def composer_identity(launcher: Path, expected_commit: str) -> dict:
     _require_enabled()
     launcher = Path(launcher)
     attestation = launcher.parent / COMPOSER_ATTESTATION
-    if attestation.is_symlink() or not attestation.is_file():
-        raise UniverseError("the composer has no runtime attestation")
+    # One bounded descriptor read (no final symlink, regular file only, size
+    # capped, non-blocking): no window between a check and the read.
+    from .runtime_attestation import _read_bounded_regular_text
+
     try:
-        payload = json.loads(attestation.read_text(encoding="utf-8"))
-    except (UnicodeError, ValueError) as exc:
+        text = _read_bounded_regular_text(
+            attestation, max_bytes=COMPOSER_ATTESTATION_MAX_BYTES
+        )
+    except (OSError, UnicodeError) as exc:
+        raise UniverseError(f"the composer has no runtime attestation ({exc})") from exc
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
         raise UniverseError(f"the composer attestation is not JSON: {exc}") from exc
     if (
         not isinstance(payload, dict)
