@@ -62529,7 +62529,7 @@ def _source_coverage_output_path(base_anchor: str, *, citation: str) -> str:
     ]
     if not segments:
         return base_anchor
-    anchor_path = base_anchor.rsplit(":", 1)[-1].strip("/")
+    anchor_path = place_in_the_law(base_anchor).rsplit(":", 1)[-1].strip("/")
     anchor_segments = anchor_path.split("/") if anchor_path else []
     if (
         len(anchor_segments) >= len(segments)

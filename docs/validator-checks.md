@@ -2177,8 +2177,9 @@ references to the unit's own section. Module:
 - The encoder and the reviewers also get the text around a unit: the words above it and
   the paragraphs that can limit it. It has at most one row for a place. At the
   unit's own place that is the unit's row. At another place it is the row without an
-  edition; where that one isn't stored, a single row with an edition stands under its
-  whole address beside the unit, and is no part of the text above a unit.
+  edition; where that one isn't stored, a single row with an edition stands there under
+  its whole address, beside the unit and where a text names its paragraph. It is no part
+  of the text above a unit.
 - Where another place is stored in two or more editions and not without one, none of
   them counts. The corpus gives the plain address to one version of a text and has no
   rule on which of the others counts (axiom-corpus, `schema/citation-path.v1.md`,
@@ -2187,7 +2188,8 @@ references to the unit's own section. Module:
   one counts. Where such a place contains the unit, the check on start days takes the
   text above as unread.
 - The rule files below `…/b/1/` are also the files below `…/b/1--edition-2026-04`, for
-  the prompt and for the checks that compare a file with the files below it.
+  the prompt, for the checks that compare a file with the files below it, and for the
+  split of a section.
 
 ## Paragraphs after a finished sentence on the same line
 
