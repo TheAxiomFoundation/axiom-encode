@@ -1,0 +1,1 @@
+The local encode runner refuses a worklist whose header names a column twice, or that has a row with text after the last column of the header, and names the line. It reads a console line as the refusal of a required import only when the line opens as one of the encoder's messages does.

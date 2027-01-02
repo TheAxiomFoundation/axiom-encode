@@ -720,9 +720,23 @@ def validate_runtime_prefix(prefix: str) -> tuple[str | None, list[str]]:
 # --------------------------------------------------------------------------- worklist
 def load_worklist(path: str) -> list[dict]:
     with open(path, newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    if not rows or "citation_path" not in rows[0]:
-        raise StartRefused(f"worklist {path} has no 'citation_path' column")
+        reader = csv.DictReader(handle)
+        header = reader.fieldnames or []
+        if "citation_path" not in header:
+            raise StartRefused(f"worklist {path} has no 'citation_path' column")
+        double = sorted({column for column in header if column and header.count(column) > 1})
+        if double:
+            raise StartRefused(f"worklist {path}: the header names a column more than once: {double}")
+        rows = []
+        for row in reader:
+            extra = row.get(None) or []  # the cells after the last column of the header
+            if any(cell.strip() for cell in extra):
+                raise StartRefused(f"worklist {path}: the row that ends on line {reader.line_num} has "
+                                   f"{len(header) + len(extra)} cells for {len(header)} columns (a cell with a "
+                                   f"comma needs quotes)")
+            rows.append(row)
+    if not rows:
+        raise StartRefused(f"worklist {path} has no rows")
     for column in rows[0]:
         if column and column != "required_imports" and re.fullmatch(r"\W*required[\s_-]*imports?\W*", column, re.I):
             raise StartRefused(f"worklist {path}: column {column!r} must be named 'required_imports'")
@@ -780,7 +794,11 @@ REQUIRED_IMPORT_WORDS_RX = re.compile(r"\brequired[\s_-]+imports?\b", re.I)
 MARKDOWN_MARKS_RX = re.compile(r"[*`|]+|(?<!\w)_+|_+(?!\w)")
 # The encoder's own refusal of a listed module, before a model call. It knows more rules than the runner (for
 # example a module that contains the unit's source, or that does not fit the context budget).
-REQUIRED_IMPORT_REFUSAL_RX = re.compile(r"^(?:\w+: )?(.*\brequired import\b.*)$", re.M)
+# The line must open as a message of the encoder does.
+REQUIRED_IMPORT_REFUSAL_RX = re.compile(
+    r"^(?:[\w.]*Error: )?((?:Unavailable required import: |Cannot fit required import |at most \d+ required import |"
+    r"Could not safely open required import RuleSpec "
+    r"|required import (?:RuleSpec\b|is not\b|jurisdiction\b|must\b|\S*/)|required imports need ).*)$", re.M)
 
 
 def parse_required_imports(row: dict) -> tuple[list[str], list[str]]:
