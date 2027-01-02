@@ -168,6 +168,7 @@ from axiom_encode.rulespec_citation_paths import (  # noqa: F401
     _preserve_state_statute_dotted_leaf,
     _resolve_eval_output_path,
     _source_identifier_to_relative_rulespec_path,
+    citation_rulespec_path,
 )
 from axiom_encode.signing_broker import SigningBroker
 from axiom_encode.statute import (
@@ -12339,12 +12340,42 @@ def encoder_shown_heading(
     )
 
 
+def _oracle_mapped_names(citation_path: str) -> tuple[str, ...]:
+    """The unit's output names that a comparable oracle mapping reads.
+
+    A replacement of a file must keep them (``build_existing_target_oracle_contract``
+    holds the same condition), so a review does not ask for another name. The path
+    of the unit decides: every review lane gets the same names without a checkout.
+    """
+
+    try:
+        relative = citation_rulespec_path(citation_path)
+    except ValueError:
+        return ()
+    jurisdiction, *parts = relative.with_suffix("").parts
+    prefix = f"{jurisdiction}:{'/'.join(parts)}#"
+    return tuple(
+        sorted(
+            name
+            for legal_id, mapping in (
+                load_policyengine_registry().mappings_by_legal_id.items()
+            )
+            if legal_id.startswith(prefix)
+            and mapping.mapping_type != "not_comparable"
+            and "." not in (name := legal_id.removeprefix(prefix))
+        )
+    )
+
+
 def review_surrounding_context(
     citation_path: str | None, release: _corpus_resolver.LocalCorpusRelease
 ) -> _surrounding_context.SurroundingContext:
-    """The text around a unit, for the reviewer, and its heading beside its page."""
+    """The text around a unit, for the reviewer, its heading beside its page, and
+    the output names that stay."""
 
     context = _surrounding_context.surrounding_context(citation_path, release)
+    if citation_path is not None and context.text:
+        context = replace(context, kept_names=_oracle_mapped_names(citation_path))
     if citation_path is None or not context.shows_whole_page:
         return context
     heading = encoder_shown_heading(citation_path, release)

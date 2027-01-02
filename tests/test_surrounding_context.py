@@ -13,6 +13,7 @@ import json
 import re
 import types
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -931,6 +932,109 @@ def test_the_reviewer_context_says_which_defect_blocks():
     assert context.endswith("ADVISORY")
     # The shared template is unchanged, so a unit without ancestors is too.
     assert "Surrounding context" not in GENERALIST_REVIEWER_PROMPT
+
+
+def test_the_reviewer_asks_if_a_name_fits_the_case_of_another_item():
+    """One item's output name must not promise the result of the whole list."""
+
+    items = sc.SurroundingContext(
+        ancestors=(sc.AncestorText(f"{SECTION}/c", (LEAD_TEXT,)),)
+    )
+    block = sc.SurroundingContext(
+        page_blocks=(
+            sc.PageBlock("us-il/manual/x/1/block-2", "", "B", after_unit=True),
+        )
+    )
+    for context in (items, block):
+        reviewer = sc.reviewer_guidance(context)
+        point = reviewer[reviewer.index("- Name of one item.") :]
+        # The shared template calls naming issues non-blocking; this point says
+        # that it decides, asks for a quote and a case, and names what passes.
+        for words in (
+            "ALSO BLOCKING, although naming issues and omitted siblings are",
+            "(2) a quote of the other text; (3) the case",
+            "When the name fits only after you add one, the point does not block",
+            "this output gives another result for that case than that text",
+            "another sentence of the slice with an output of its own",
+            "not a name that says that the slice's own condition is met",
+            "the slice is met and the other item is not",
+            "a heading, a lead-in or a summary of the slice's own rule",
+            "NOT blocking under this point: the name leaves out a condition",
+            "one item of a definition is not the whole",
+            "no shown text decides the case",
+            "a general rule and its exception",
+        ):
+            assert point.count(words) == 1, words
+    assert "naming issues" in GENERALIST_REVIEWER_PROMPT
+
+
+def test_the_reviewer_gets_the_names_that_a_check_keeps(monkeypatch):
+    """A name that the replacement contract requires cannot block a review."""
+
+    page = sc.SurroundingContext(
+        ancestors=(sc.AncestorText("us-ny/regulation/18-nycrr/387/12/f/3/v", ("T:",)),)
+    )
+    monkeypatch.setattr(sc, "surrounding_context", lambda _path, _release: page)
+    unit = "us-ny/regulation/18-nycrr/387/12/f/3/v/a"
+    context = evals.review_surrounding_context(unit, None)
+    assert context.kept_names == ("snap_standard_utility_allowance",)
+    # The registry owns the name, so the contract of a replacement keeps it too.
+    contract = evals.build_existing_target_oracle_contract(
+        "format: rulespec/v1\nrules:\n  - name: snap_standard_utility_allowance\n"
+        "    kind: derived\n    entity: Household\n    dtype: Money\n    period: Month\n"
+        "    unit: USD\n    versions:\n      - effective_from: 2026-01-01\n        formula: 1\n",
+        target="us-ny:regulations/18-nycrr/387/12/f/3/v/a",
+        policyengine_registry=evals.load_policyengine_registry(),
+    )
+    assert [x.name for x in contract.surfaces] == list(context.kept_names)
+    words = "a check can require it: `snap_standard_utility_allowance`."
+    assert words in sc.reviewer_guidance(context)
+    # A unit without a mapped name, a path without a module, and the encoder.
+    other = evals.review_surrounding_context("us/regulation/7/273/9/c/3/ii/A", None)
+    assert other.kept_names == ()
+    assert "an oracle mapping reads" not in sc.reviewer_guidance(other)
+    # A mapping that is not comparable requires no name.
+    legal_id = "us:statutes/26/3306/b/16"
+    mapped = evals.load_policyengine_registry().mappings_by_legal_id
+    assert any(x.startswith(f"{legal_id}#") for x in mapped)
+    other = evals.review_surrounding_context("us/statute/26/3306/b/16", None)
+    assert other.kept_names == ()
+    assert evals.review_surrounding_context("us", None).kept_names == ()
+    # An input of a mapped output is not an output name.
+    registry = SimpleNamespace(
+        mappings_by_legal_id={
+            f"us-ny:regulations/18-nycrr/387/12/f/3/v/a#{name}": SimpleNamespace(
+                mapping_type="direct_variable"
+            )
+            for name in ("allowance", "input.region")
+        }
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(evals, "load_policyengine_registry", lambda: registry)
+        assert evals._oracle_mapped_names(unit) == ("allowance",)
+    # No shown text: nothing to compare a name with, so no list either.
+    with monkeypatch.context() as patch:
+        empty = sc.SurroundingContext()
+        patch.setattr(sc, "surrounding_context", lambda _path, _release: empty)
+        assert evals.review_surrounding_context(unit, None) == empty
+    assert "snap_standard_utility" not in sc.encoder_guidance(context)
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        None,
+        sc.SurroundingContext(unit_heading="Vehicles"),
+        sc.SurroundingContext(left_out=(sc.LeftOutText(sc.SUBJECT, (SECTION,)),)),
+        sc.SurroundingContext(
+            incomplete=sc.IncompleteContext("us-il/manual/x/1", 99_999)
+        ),
+    ],
+)
+def test_no_shown_text_gives_no_question_on_names(context):
+    """Without another item in view there is no case to test the name with."""
+
+    assert "Name of one item" not in sc.reviewer_guidance(context)
 
 
 def test_the_promotion_and_apply_reviews_get_the_same_text(tmp_path, monkeypatch):

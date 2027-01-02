@@ -1,0 +1,1 @@
+When a unit is one item of a list, or one of several paragraphs or blocks that bear on the same result, the reviewer refuses an output name that fits a case that another shown text decides and for which the module gives another result. A name that a comparable oracle mapping reads never blocks for this reason.
