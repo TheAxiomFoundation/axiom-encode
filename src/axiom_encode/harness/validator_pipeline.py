@@ -178,6 +178,7 @@ from axiom_encode.harness.coverage_exemptions import (
 )
 from axiom_encode.harness.import_load_guard import without_engine_warnings
 from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+from axiom_encode.harness.paragraph_replacements import listed_paragraphs
 from axiom_encode.harness.running_header_witness import (
     corpus_document_pages,
     document_pages_scope,
@@ -310,6 +311,7 @@ from .start_date_evidence import (
     version_bound,
 )
 from .unique_key_yaml import safe_load_unique_keys as _safe_load_unique_keys
+from .unique_key_yaml import safe_load_unique_keys_with_position
 from .us_code_source_labels import read_unit_source_label
 
 logger = logging.getLogger(__name__)
@@ -23736,6 +23738,11 @@ def find_upstream_placement_issues(
             rules=rules,
             rules_file=rules_file,
             rulespec_dependency_roots=rulespec_dependency_roots,
+            replacing=(
+                _paragraphs_that_replace(content, rules_file)
+                if rules_file is not None
+                else frozenset()
+            ),
         )
     )
     return issues
@@ -23975,8 +23982,12 @@ def _find_duplicate_upstream_executable_issues(
     rules: list[Any],
     rules_file: Path | None,
     rulespec_dependency_roots: Iterable[Path] | None,
+    replacing: frozenset[Path] = frozenset(),
 ) -> list[str]:
-    """Reject copied executable rules when an upstream RuleSpec target exists."""
+    """Reject copied executable rules when an upstream RuleSpec target exists.
+
+    A copy in one of the files ``replacing`` this one doesn't count.
+    """
     if rules_file is None:
         return []
 
@@ -24019,7 +24030,7 @@ def _find_duplicate_upstream_executable_issues(
                 continue
             if _rulespec_targets_are_equivalent(candidate.target, current_target):
                 continue
-            if Path(candidate.source_file).resolve() == current_file:
+            if Path(candidate.source_file).resolve() in {current_file, *replacing}:
                 continue
             if _rulespec_target_is_descendant_of(current_target, candidate.target):
                 continue
@@ -35324,6 +35335,63 @@ def _format_numeric_literal(value: float) -> str:
     return str(value)
 
 
+def _paragraphs_that_replace(content: str, rules_file: Path) -> frozenset[Path]:
+    """The files below ``rules_file`` that the checkout lists as its replacement.
+
+    ``listed_paragraphs`` says when an entry counts. A file that imports the old one,
+    or that the old one imports, is none of them, also if it goes through other files:
+    whoever loads one loads both.
+    """
+
+    listed = listed_paragraphs(content, rules_file)
+    behind_old = _imported_files(content, rules_file) if listed else None
+    if behind_old is None:
+        return frozenset()
+    replacing = set()
+    for path in listed - behind_old:
+        try:
+            new = path.read_text()
+        except (OSError, ValueError):  # It isn't there yet, or nobody can read it.
+            continue
+        behind_new = _imported_files(new, path)
+        if behind_new is not None and rules_file.resolve() not in behind_new:
+            replacing.add(path)
+    return frozenset(replacing)
+
+
+def _imported_files(content: str, rules_file: Path) -> set[Path] | None:
+    """Every file that a file with ``content`` imports, itself or through other files.
+
+    None if that can't be said, because one of them can't be read or found, or has
+    something else than names under ``imports``.
+    """
+
+    found: set[Path] = set()
+    waiting = [(content, rules_file)]
+    while waiting:
+        text, file = waiting.pop()
+        try:
+            payload = safe_load_unique_keys_with_position(text)
+            home = find_policy_repo_root(file)
+            if not isinstance(payload, dict) or "extends" in payload or home is None:
+                return None
+            imports = payload.get("imports") or []
+            if not isinstance(imports, list):
+                return None
+            for item in imports:
+                target = isinstance(item, str) and _resolve_rulespec_import_file_static(
+                    item, rules_file=file, policy_repo_path=home
+                )
+                if not target:
+                    return None
+                if (target := target.resolve()) not in found:
+                    found.add(target)
+                    waiting.append((target.read_text(), target))
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            return None
+    return found
+
+
 def find_child_fragment_reencoding_issues(
     content: str,
     *,
@@ -35372,9 +35440,10 @@ def find_child_fragment_reencoding_issues(
         else ""
     )
 
+    replacing = _paragraphs_that_replace(content, rules_file)
     issues: list[str] = []
     for child in sorted(child_dir.rglob("*.yaml")):
-        if child.name.endswith(".test.yaml"):
+        if child.name.endswith(".test.yaml") or child.resolve() in replacing:
             continue
         try:
             child_import_base = (
