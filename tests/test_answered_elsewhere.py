@@ -118,7 +118,7 @@ def test_an_entry_takes_away_one_demand_and_says_so(check):
 def test_the_log_line_names_the_entry_of_a_long_place():
     row = entry() | {"text": FIRST * 20}
     places = object.__new__(answered_elsewhere.Places)
-    places._used = {(0, 1): row}
+    places._used = {(0, 1): [row]}
     (note,) = places.notes()
     line = checks.advisory_log_line(note, unit=CITATION)
     assert answered_elsewhere.digest(row) in line
@@ -1326,10 +1326,178 @@ def test_an_and_list_has_its_own_corners(listed):
         ("A card is given if the reader is:", False),
         ("Except on Mondays, a card is given if:", False),
         ("A card is given if the town has picked.", False),
+        ("The shelf rule does not apply to a reader if:", False),
+        ("A card is given except if:", False),
+        ("The shelf rule does not apply, and the fee rule does not apply if:", False),
     ],
 )
 def test_the_words_of_the_condition_are_the_if_alone(text, is_bare):
     assert answered_elsewhere.bare(text) == is_bare
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Paragraph (2) shall not apply to a reader if the reader is\u2014",
+        "(3) Paragraph (2) does not apply to any reader if such reader is:",
+        "Paragraph (2) shall not apply to readers unless the readers are:",
+        "No reader shall get a card if the reader is:",
+        "(b) Each reader may keep a card unless the reader is\u2014",
+        "Readers are exempt from the fee when the readers are:",
+        "A reader\nis exempt from the fee if\nthe reader is:",
+    ],
+)
+def test_the_condition_can_name_the_one_that_the_clause_speaks_of(text):
+    assert answered_elsewhere.bare(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Another condition in the sentence.
+        "Except on Mondays, paragraph (2) shall not apply to a reader if the reader is:",
+        "No reader shall get a card when the town pays, if the reader is:",
+        "Paragraph (2) shall not apply to a reader in town if the reader is:",
+        "A reader in town may keep a card if the reader is:",
+        "A reader who has moved may keep a card if the reader is:",
+        "A reader may keep a card until the move if the reader is:",
+        "Paragraph (2), as in force before May, shall not apply to a reader if the reader is:",
+        # The words say something of the reader, or how or when it has to be so.
+        "No reader shall get a card if the reader studies and is:",
+        "No reader shall get a card if the reader has:",
+        "No reader shall get a card if the reader is not:",
+        "No reader shall get a card if the reader is, on that day:",
+        "No reader shall get a card if the reader is a pupil:",
+        "No reader shall get a card if the reader was:",
+        "No reader shall get a card if the young reader is:",
+        "A young reader may keep a card if the young reader is:",
+        # Somebody else, or nobody that the clause names.
+        "No reader shall get a card if the town is:",
+        "Paragraph (2) shall not apply to a reader if the brother is:",
+        "A brother of a reader may keep a card if the reader is:",
+        "A reader's brother may keep a card if the reader is:",
+        "Paragraph (2) shall not apply to a brother of a reader if the reader is:",
+        "A reader may keep the card of another reader if the reader is:",
+        "No reader shall get a card if a reader is:",
+        "No reader shall get a card if he is:",
+        "Paragraph (2) shall not apply if the reader is:",
+        # A second list.
+        "A reader may keep the following: a card; or a book, if the reader is:",
+        "Paragraph (2) shall not apply to\u2014 a town; or to a reader if the reader is:",
+        "No reader shall get a card if the reader is: young; or if the reader is:",
+    ],
+)
+def test_every_other_word_in_the_condition_keeps_the_demand(text):
+    assert not answered_elsewhere.bare(text)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Each mark of a second list.
+        "A reader may keep this: a card",
+        "A reader may keep a card; a book is given",
+        "A reader may keep a card \u2013 a green one",
+        "A reader may keep a card \u2014 a green one",
+        # Each word of a limit that the check for conditions doesn't read as one.
+        "After May 1, paragraph (2) shall not apply to a reader",
+        "A reader may keep a card after the move",
+        "A reader may keep a card before the move",
+        "A reader may keep a card during the move",
+        "A reader may keep a card once a year",
+        "A reader may keep only one card",
+        "A reader may keep a card provided by the town",
+        "A reader may keep a card that the town has made",
+        "A reader may keep a card until the move",
+        "A reader may keep a card where the town is",
+        "A reader may keep a card which the town has made",
+        "A reader may keep a card while in town",
+        "A reader may ask a clerk who is in town",
+        "A reader may ask a clerk whom the town has sent",
+        "A reader may ask a clerk whose desk is free",
+        "A reader may ask for a card within a week",
+        "A reader may ask for a card without a fee",
+        # The limit stands right before the condition.
+        "A reader may keep a card only",
+    ],
+)
+def test_each_mark_and_word_of_a_limit_keeps_the_demand(said):
+    assert not answered_elsewhere.bare(f"{said} if the reader is:")
+
+
+@pytest.mark.parametrize("end", ["", ".", ",", " \u2013", "-"])
+def test_the_condition_ends_in_a_colon_or_a_long_dash(end):
+    words = "A reader may keep a card if the reader is"
+    assert answered_elsewhere.bare(f"{words}:")
+    assert answered_elsewhere.bare(f"{words}\u2014")
+    assert not answered_elsewhere.bare(words + end)
+
+
+NAMED = "Paragraph (2) shall not apply to a reader if the reader is\u2014"
+PEOPLE = {
+    "the reader has lost three books;": "a person who has lost three books;",
+    "a brother has borrowed the same book; or": "a brother of a borrower; or",
+    "the library is being painted.": "a neighbor of the library.",
+}
+
+
+def about(opens):
+    """The list with items that fit this opening line, and the rules that quote it."""
+    words = PEOPLE | {OPENS: opens}
+    law = LISTED
+    for old, new in words.items():
+        law = law.replace(old, new)
+    rules = changed(card_is_given=f"{HOME} and card_is_refused")
+    return law, {
+        name: [(start, formula, words[quote])]
+        for name, ((start, formula, quote),) in rules.items()
+    }
+
+
+@pytest.mark.parametrize("opens", [NAMED, "A reader is exempt if the reader is:"])
+def test_the_items_answer_an_if_about_the_same_reader(listed, opens):
+    law, rules = about(opens)
+    row = opening(opens, law, effect="raises")
+    asked, notes = listed(rules, worked(rules, CORNERS), [], law=law)
+    assert opens in asked and notes == []
+    finding, (note,) = listed(rules, worked(rules, CORNERS), [row], law=law)
+    assert finding is None and opens in note
+    # The cases have to show the list as for every other line.
+    finding, notes = listed(rules, worked(rules, CORNERS[:-1]), [row], law=law)
+    assert opens in finding and notes == []
+
+
+@pytest.mark.parametrize(
+    "opens",
+    [
+        NAMED.replace("the reader", "the brother"),
+        NAMED.replace("the reader", "the reader studies and"),
+        NAMED.replace("a reader", "a reader in town"),
+        f"Except on Mondays, {NAMED[0].lower()}{NAMED[1:]}",
+    ],
+)
+def test_an_if_that_says_more_keeps_its_demand(listed, opens):
+    law, rules = about(opens)
+    row = opening(opens, law, effect="raises")
+    finding, notes = listed(rules, worked(rules, CORNERS), [row], law=law)
+    assert opens in finding and notes == []
+
+
+def test_an_if_about_the_same_reader_gets_nothing_among_definitions():
+    law, rules = about(NAMED)
+    file = {
+        "inputs": facts(HOME, *FACTS),
+        "rules": [
+            {"name": name, "versions": [{"formula": formula}]} | JUDGMENT
+            for name, ((_day, formula, _quote),) in rules.items()
+        ],
+    }
+    cases = written(worked(rules, CORNERS))
+    assert counts(opening(NAMED, law, effect="raises"), law, file, cases)
+    law = (
+        f"mover means a reader who lives elsewhere now.\nstayer means any other. {law}"
+    )
+    assert not counts(opening(NAMED, law, effect="raises"), law, file, cases)
 
 
 def test_only_the_whole_line_counts(listed):

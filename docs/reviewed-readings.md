@@ -25,10 +25,12 @@ clause that holds the phrase; words before the first such clause belong to the
 rules that cite the unit. One covering rule is enough, and `fixed_by_law` takes no second one.
 
 * `names_a_class` drops numeric naming, boundary and formula demands inside
-  the phrase. It doesn't examine whether the words are a class or whether the
-  operand is that class.
-* `replaced_wording` makes the same exchange. Add `replaced_by` with
-  `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
+  the phrase. A number word such as "one" in "one of the following ways" counts
+  as a number here if it stands whole inside the phrase: in "twenty-one of the
+  ways", a phrase that begins at "one" settles nothing. It doesn't examine
+  whether the words are a class or whether the operand is that class.
+* `replaced_wording` makes the same exchange, but leaves "one", "two" and "three"
+  in the formula demand. Add `replaced_by` with `citation_path`, verbatim `excerpt`, inclusive ISO dates `from` and `to`
   (null for no end). Covering versions and asserted periods must fit, and every
   rule that covers the phrase needs a formula proof quoting the replacement. It
   doesn't examine whether the replacement applies to the taxpayer, any
@@ -365,15 +367,20 @@ say. State what stays open under `not_examined`.
 
 ## A place that has its answer elsewhere
 
-At three kinds of places the check asks a file for something that it can't have:
+At four kinds of places the check asks a file for something that it can't have:
 
 * a condition that an output of another module decides. No case of this file can switch it;
 * a printed number that another module applies. "Expenses in excess of 40 percent of the income
   after all other deductions" sounds like a limit, so the check wants a case at exactly 40
   percent;
-* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do.
+* a line that ends in "if:" or "unless:". It holds no fact itself. The items below it do;
+* a sentence that tells an agency how to work out an amount once a year. The agency prints the
+  finished amount, and the file reads the printed one.
 
-An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else.
+An `answered_elsewhere` entry takes away one such demand at one exact place and nothing else. Only
+the entry for a printed amount takes away several demands, all on its own sentence.
+An entry for a condition, a list or a printed amount counts only if every import of the file names
+its result, as in `us:regulations/7-cfr/273/5/b#snap_student_exempt`, and none names a whole file.
 `text` is the whole condition as the check cut it out, or the printed number as the check reads
 it, such as `40 percent`. An entry on a part of these words, or on more, changes nothing. An
 entry on a whole percentage changes nothing either if the page breaks it over two lines. In
@@ -431,6 +438,15 @@ list does to it when it is met.
 
 * The words of the condition are only "if", "unless" or "when" with a colon or a dash. "Shall
   not apply" right before them counts as the result.
+* Before the colon or dash can also stand "the" or "such", one plain word and "is" or "are", if
+  the clause speaks of the same one: "Paragraph (2) shall not apply to an individual if the
+  individual is—". The word then stands once before the condition, in one of two places. It is
+  the clause's subject, with a verb such as "shall", "may" or "is" right behind it, or it stands
+  alone between "shall not apply to" and the condition. An article can stand before it. The
+  clause has no other colon, dash or semicolon, and before the condition no word such as
+  "before", "during", "only", "until", "where" or "who": "only if the individual is:" keeps its
+  demand. Any other word in the condition, such as "not"
+  or "studies and", keeps the demand.
 * Each name stands for one rule, fact or import of the file, and the formula language has no
   other use for it. The file has no `source_relation` of the type `sets` and imports no whole
   module. Each formula stands in a version, with its days under `effective_from` and
@@ -460,6 +476,75 @@ list does to it when it is met.
   not in the result. Their periods can be different. The finding names two that do.
 * No rule of the file has an earlier version that is still in force when its last one ends.
 
+**Another page prints the amount.** "The book grant shall be 130 percent of the yearly book price,
+rounded to the nearest dollar." The agency does this once a year and prints a table by household
+size. The entry names the page, the outputs of its module, and the first and last day for which the
+page prints the amounts:
+
+```json
+{
+  "demand": "printed",
+  "citation_path": "us/guidance/library/grants-2027/page-1",
+  "outputs": {
+    "book_grant": {
+      "words": "Household Size Town 1 $1,040 2 $1,300 Each additional member $260",
+      "by": "household_size",
+      "amounts": {"1": "$1,040", "2": "$1,300"},
+      "more": "$260"
+    }
+  },
+  "from": "2026-10-01",
+  "to": "2027-09-30"
+}
+```
+
+Each output has its own amounts and its own `words` from the page, in which each of its amounts
+stands as it is printed. `by` names the fact for the size, and `amounts` holds the amount for each
+printed size. `more` is the printed amount for each one above the largest size, if the sentence is
+about that. An output that doesn't depend on a size has no `by`, and its `amounts` are a list.
+
+`text` is one whole sentence as the check cuts its clauses, with or without its label. An entry on
+a part of it, or on two sentences, changes nothing. For this sentence alone the entry settles
+
+* the calculation and its rounding. A limit that the check doesn't name by itself belongs to it, as
+  in "rounded to the nearest dollar, but not more than $500";
+* the number in "greater than eight persons," or "more than eight members,", if every output of the
+  entry has amounts up to eight and `more`. Every other limit that the check finds keeps its demand
+  for a case, such as "less than two persons" or "more than two members who are sixty";
+* the pair for "if necessary" with nothing behind it, as in "rounded upward if necessary". Every
+  other condition that the check finds, such as "if the household has moved" or "if necessary for
+  its health", keeps its demand for a pair.
+
+Each number of the sentence still needs a name. The entry counts if
+
+* the file imports each output, with the proofs as for a condition above, and exactly one rule
+  reads it. This rule is derived, without rounding or another field that changes its result. Its
+  whole formula is the import, or one cell of it by the entry's fact, such as
+  `book_grant[household_size]`. Its proof quotes the page with each printed amount;
+* every case lies between the first and the last day and gives this rule, with the printed amount
+  at a printed size. Today's date plays no part;
+* each printed amount stands in at least one case, and with `more` also one for a larger household;
+* a case leaves the rule out only if it's one cell of a table, for a size that the page doesn't
+  print. Every case then gives the one size that it's about. A table with several rows in one case
+  isn't read, and then the entry doesn't count;
+* no rule or parameter that quotes words of the sentence does arithmetic or calls a function, and
+  no rule that reads such a parameter. A longer quote from the text above counts too where it holds
+  such words. If one does, the sentence is shown as without the entry;
+* the file has no `source_relation` of the type `sets` and imports no whole module.
+
+**The next year's amounts get an entry of their own,** with the new page, its outputs and its days.
+It stands beside this one if the two have no day in common. Each case belongs to the entry of its
+month, and a case in no entry's days refuses all of them. The file has to meet every entry that has
+a case. Once a rule reads the page of another year, the file has to meet that year's entry too, but
+for the cases: the import, the quote and the days. On the days of these entries no rule hands on an
+amount that only another year's entry names. Its version ends with the year of its page, or the next
+version hands on the next amount from the first day of that year. A file for both years imports both
+pages, so their outputs need different names.
+
+At a size that the entry doesn't name, and for an output without sizes, a case can also state
+another amount. Nor does the check compare which of an entry's outputs a rule gives for which place.
+The reviewer does both.
+
 An entry for a condition counts only if no pair of cases of this file fits the words. If one
 does, the check pairs it as always, so that the pair can't go to another condition. No entry
 counts in a text that defines terms, by the same test as for `decided_elsewhere`.
@@ -467,7 +552,8 @@ counts in a text that defines terms, by the same test as for `decided_elsewhere`
 **A reviewer answers the rest in writing:** whether the file uses another module's output in
 each result and the right way round, whether the rule of an item asks what the item asks,
 whether a met list raises or lowers the result as the page says, and whether page and file hold
-the same conditions. `reviewer_must_verify` holds these questions, word for word as
+the same conditions. For a printed amount: whether the page prints it for these months, households
+and places, whether the file uses it for those only, and what the file gives outside them. `reviewer_must_verify` holds these questions, word for word as
 `answered_elsewhere.questions(row)` gives them. Each new version of the file or of its cases
 needs new answers, from a reviewer who wrote neither the file nor the entry. They stand in a
 comment on the pull request that brings the file, with the SHA-256 of the file, its cases, the

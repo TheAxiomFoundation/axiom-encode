@@ -52,6 +52,8 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from axiom_encode.edition_address import place_in_the_law
+
 # us/regulation/<title>/<part>/<section>/<paragraph letter>/<paragraph number>
 _LEAF_PARAGRAPH_UNIT = re.compile(
     r"us/regulation/(?P<title>\d+)/(?P<part>\d+)/(?P<section>\d+)/"
@@ -151,7 +153,7 @@ def leaf_paragraph_unit_chain(corpus_citation_path: str) -> tuple[str, str] | No
 
     if not isinstance(corpus_citation_path, str):
         return None
-    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path)
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(place_in_the_law(corpus_citation_path))
     if match is None:
         return None
     return match.group("alpha"), match.group("paragraph")
@@ -202,7 +204,7 @@ def rule_source_unit_scope(rule_source: str, corpus_citation_path: str) -> str |
     returned text only, so no coordinate of another citation can widen them.
     """
 
-    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path or "")
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(place_in_the_law(corpus_citation_path or ""))
     if match is None or not isinstance(rule_source, str):
         return None
     if _RULE_SOURCE_OTHER_CITATION.search(rule_source):
@@ -234,7 +236,7 @@ def rule_source_cites_only_unit_section(
     document or non-federal regulation citation may stand beside it.
     """
 
-    match = _LEAF_PARAGRAPH_UNIT.fullmatch(corpus_citation_path or "")
+    match = _LEAF_PARAGRAPH_UNIT.fullmatch(place_in_the_law(corpus_citation_path or ""))
     if match is None or not isinstance(rule_source, str):
         return False
     unit = tuple(int(match.group(name)) for name in ("title", "part", "section"))
@@ -302,7 +304,7 @@ def us_code_unit_chain(corpus_citation_path: str) -> tuple[str, ...] | None:
 
     if not isinstance(corpus_citation_path, str):
         return None
-    match = _US_CODE_UNIT.fullmatch(corpus_citation_path)
+    match = _US_CODE_UNIT.fullmatch(place_in_the_law(corpus_citation_path))
     if match is None:
         return None
     clause = match.group("clause")
@@ -332,7 +334,7 @@ def rule_source_us_code_chains(
     capital where a clause belongs, or a list that mixes cases, names no level.
     """
 
-    unit = _US_CODE_UNIT.fullmatch(corpus_citation_path or "")
+    unit = _US_CODE_UNIT.fullmatch(place_in_the_law(corpus_citation_path or ""))
     unit_chain = us_code_unit_chain(corpus_citation_path)
     if unit is None or unit_chain is None or not isinstance(rule_source, str):
         return ()

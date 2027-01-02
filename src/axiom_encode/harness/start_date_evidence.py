@@ -142,6 +142,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.edition_address import place_in_the_law
 from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
@@ -499,7 +500,7 @@ def _is_own_section_number(value: object, citation_path: str | None) -> bool:
 
     if not isinstance(value, str) or not isinstance(citation_path, str):
         return False
-    segments = citation_path.split("/")
+    segments = place_in_the_law(citation_path).split("/")
     return (
         len(segments) > 2
         and segments[1] in _SECTION_NUMBER_CLASSES
@@ -3092,7 +3093,7 @@ def _names_a_position(heading: str, row: RecordedHeadingRow) -> bool:
     (``-``, ``_``, ``.`` or a space) in the position matches any run of them.
     """
 
-    positions = {row.citation_path.rpartition("/")[2]}
+    positions = {place_in_the_law(row.citation_path).rpartition("/")[2]}
     page = row.metadata.get("page_number")
     if isinstance(page, int) and not isinstance(page, bool):
         positions.add(str(page))
@@ -5113,6 +5114,7 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     from axiom_encode.harness.surrounding_context import (
         _ancestor_paths,
         ancestor_texts,
+        one_row_for_each_place,
     )
 
     parents = parent_citation_paths(corpus_citation_path)
@@ -5130,13 +5132,14 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
             )
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
+        place, rows, _undecided = one_row_for_each_place(corpus_citation_path, rows)
         # `us/regulation/<title>/<part>/<section>` has five parts.
         if not all(
             path in rows and rows[path].body for path in parents if path.count("/") >= 4
         ):
             return False
-        above = ancestor_texts(corpus_citation_path, rows)
-        unit = rows.get(corpus_citation_path)
+        above = ancestor_texts(place, rows)
+        unit = rows.get(place)
         if unit is None:
             return False
     except Exception:  # noqa: BLE001 - an unread row is never a pass
@@ -5144,7 +5147,7 @@ def _text_above_is_dateless(corpus_citation_path: str, release: object) -> bool:
     # Also the heading of an ancestor that only its printed number states.
     texts = [
         rows[path].heading or ""
-        for path in _ancestor_paths(corpus_citation_path, rows)
+        for path in _ancestor_paths(place, rows)
         if path in rows
     ]
     notes, count = "", 0
@@ -5260,6 +5263,7 @@ def _texts_above(
     from axiom_encode.harness.surrounding_context import (
         _ancestor_paths,
         ancestor_texts,
+        one_row_for_each_place,
     )
 
     parents = parent_citation_paths(corpus_citation_path)
@@ -5277,12 +5281,15 @@ def _texts_above(
             )
             if (row.row.citation_path + "/").startswith(parents[-1] + "/")
         }
-        above = ancestor_texts(corpus_citation_path, rows)
+        place, rows, undecided = one_row_for_each_place(corpus_citation_path, rows)
+        if any(f"{place}/".startswith(f"{path}/") for path in undecided):
+            return None
+        above = ancestor_texts(place, rows)
         # Also an ancestor that only its printed number states, and one whose row
         # has a heading and no text.
         texts = [
             rows[path].heading or ""
-            for path in _ancestor_paths(corpus_citation_path, rows)
+            for path in _ancestor_paths(place, rows)
             if path in rows
         ]
         texts += [piece for item in above.ancestors for piece in item.pieces]

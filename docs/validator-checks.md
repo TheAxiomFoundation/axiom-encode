@@ -2041,6 +2041,48 @@ and limit of the list, the printed formula can stand in a rule without branches 
 quotes the formula and the list, and the rule with the condition reads that rule. It
 still needs a case of its own for each clause that it is evidence for.
 
+## Formulas on a line of their own
+
+Where the official page prints a formula as a picture and the corpus has a checked
+transcription, the stored text gives it as a line: "Formula (ER25SE06.014, verified
+official image): full month's benefits * (31 - date of application) / 30 = allotment"
+(7 CFR 273.10(a)(1)(iii)(A)). The formula check
+(`complete-source-unit:tests/formula-branch-unwitnessed`) reads such a line whole, from the
+colon to the equals sign, and the words between two signs are one name. So the file's formula
+needs each step of the line in its place, with the printed numbers. "Number of days in month",
+printed twice, is one name at both places. The checks on rounding (`tests/rounding-unwitnessed`)
+and on amounts below zero (`tests/negative-clamp-unwitnessed`) compare a formula with the clause
+in the same way, but look for an explained letter in the clause only. A sentence on rounding
+beside the line keeps its own demand (`tests/rounding-formula-absent`).
+
+The formula stands in one rule without `min` or `max` inside or around it. It can be one
+branch of an `if`, and an outer `floor` or `ceil` is no step. If the page says more about one
+of the amounts, such as "the date of application for someone applying on the 31st of a month
+is the 30th", a rule of its own holds that amount, and the formula reads it.
+
+The page can print the general formula right above: "X = (a * b) / c". It asks for nothing
+of its own if all of this holds:
+
+- It stands directly above the line with words, in the same clause, and no other formula line
+  does.
+- Its letters, the result's included, are different single letters. The operands are joined
+  only by multiplication and division, in the same order as in the line with words. There, a
+  bracket such as "(31 - date of application)" is one operand if it only adds or subtracts.
+- The text explains no letter in one of these ways: a line that begins with "where"; the
+  letter with "is", "are", "means", "equals", "represents", "stands", "denotes" or "refers"
+  behind it, or with "=", a colon or a dash, also inside a bracket; or a letter in quotes.
+
+The clause is read like any other sentence if the line goes on behind the result, has one
+letter as a name before the equals sign, a step in words ("half of the fee"), an "x" among
+the words of a name, a percent sign, a comma in a number, a bracket without a sign before it
+or a sign other than `+ - * / ( )`, or only one operation. The same goes for a clause with
+two such lines in words, or with more arithmetic beside the line.
+
+Whoever reviews the file checks by hand that each name holds the amount printed at its place,
+that the rules behind these names add no step of their own, and that each sentence on an
+amount beside the formula, such as the 31st that counts as the 30th, has its rule and a case
+of its own with the right result, because the check asks for none of this.
+
 ## Counts of rows
 
 A rule can count related rows, for example the days on which something holds:
@@ -2156,6 +2198,40 @@ For `complete-source-unit:structure/branch-unencoded`, a clause ending in
 “this clause (ii), or” can refer to itself. The reader continues to (iii).
 It still treats “clause (i), (ii), or” at the end of (ii) as a possible list
 of references split across lines.
+
+## Addresses with an edition
+
+A paragraph of the U.S. Code or the CFR can be stored a second time under an address
+with an edition at its end, such as `us/regulation/7/273/7/b/1--edition-2026-04`. The
+checks read its title, section and paragraph as in `us/regulation/7/273/7/b/1`: for
+the items below it, for the labels in `source:` and in a deferral, and for
+references to the unit's own section. Module:
+[`src/axiom_encode/edition_address.py`](../src/axiom_encode/edition_address.py).
+
+- Only `--edition-YYYY-MM` is read so, only once and only at the end of the address
+  of a federal statute or regulation, or of its rule file. An address that goes on
+  behind it (`…/b/1--edition-2026-04/i`) is read as it is written. The path of a rule
+  file has to name the jurisdiction, `us/statutes/…` or `us/regulations/…`. The path of
+  a draft doesn't, and there the draft's source row names it.
+- Whatever compares, stores or counts addresses takes the whole address. An import, a
+  [reviewed entry](reviewed-readings.md) or a carried signature for one of the two
+  addresses never counts for the other.
+- The encoder and the reviewers also get the text around a unit: the words above it and
+  the paragraphs that can limit it. It has at most one row for a place. At the
+  unit's own place that is the unit's row. At another place it is the row without an
+  edition; where that one isn't stored, a single row with an edition stands there under
+  its whole address, beside the unit and where a text names its paragraph. It is no part
+  of the text above a unit.
+- Where another place is stored in two or more editions and not without one, none of
+  them counts. The corpus gives the plain address to one version of a text and has no
+  rule on which of the others counts (axiom-corpus, `schema/citation-path.v1.md`,
+  section 4.0). The prompts of the encoder and the reviewer name each such place that
+  contains the unit or stands beside it in its section, and say that nothing says which
+  one counts. Where such a place contains the unit, the check on start days takes the
+  text above as unread.
+- The rule files below `…/b/1/` are also the files below `…/b/1--edition-2026-04`, for
+  the prompt, for the checks that compare a file with the files below it, and for the
+  split of a section.
 
 ## Paragraphs after a finished sentence on the same line
 
@@ -2598,6 +2674,55 @@ is a rule of its own needs its asserted value in the same case either way. A rev
 also looks at whether one household in the cases has both kinds of person, how often a
 share is applied, also in a rule that the formula reads, and whether an imported rule
 that the condition reads changes between the dates of the cases.
+
+**A printed limit beside the stated amount of an import.** For
+`complete-source-unit:tests/boundary-unexercised`, a case at a printed limit has to turn
+on one of its facts: the check changes the fact and works the case out again. An imported
+amount has no value of its own there. In "If the computation results in an allotment of
+less than $10, then no issuance shall be made for the initial month" (7 CFR
+273.10(a)(1)(iii)(C)) the allotment for the full month comes from another file. Its stated
+amount stays while the check changes the fact (`harness/stated_amounts.py`) if all of this
+holds:
+
+- One rule of the file is exactly the import: a number, whose whole formula is the
+  imported name in every version, without a field such as `rounding`. Its proof names this
+  one import and the hash of the file as it is. No other rule is exactly the same import.
+- Every case of the file states that rule's value as one number. The engine works the
+  value out from the other file in each case, so a wrong one fails there.
+- The changed fact has no part in the import. The check looks up every file behind it,
+  through all `imports`, and finds the fact's name in none of them, at any place, a
+  description included (a comment doesn't count). The same goes for every name that this
+  file, or a file that isn't behind the import, gives: the name of a rule, the target of a
+  `source_relation` record such as `sets`, and the `member_relation` of a derived relation,
+  since the engine reads all files with one list of names. The imported file itself has the
+  rule that the import names, and no record names a rule of this file.
+- The comparison decides. The changed fact turns the comparison round. In the case and in
+  the changed case the result is known, and it would be another one if the comparison alone
+  came out the other way. A rule that reads an imported yes or no beside the comparison
+  doesn't show that, in either order. It can if a rule of its own hands the yes or no on,
+  the case states it, and the file that it comes from has no imports, lists the facts that
+  the yes or no reads, the changed one not among them, and uses no function in it. Its names
+  are checked as in the point before: this file and every other one give none that stands in
+  it. No record in it names one of its own rules.
+
+So the finding also stays for:
+
+- a cap such as `min(amount, limit)`: at the limit both sides give the same amount;
+- $10 for the last day of the month, if the comparison stands in the rule of the amount: a
+  day later the amount is $0 with the limit and without it. A case with $10 for several days
+  shows the limit, or a yes-or-no rule of its own;
+- a limit on an amount that is made of imports alone, because no fact of the file changes it;
+- the same comparison twice in one formula.
+
+If a file behind any import of this file is missing, is a composition, or has a name twice
+or a merged key at its top, in `module`, in a rule, in a `source_relation` or in a
+`derived_relation`, nothing changes. The same goes if one of the files happens to use the
+fact's name, or the name of a rule that another file gives, for something else. Pairs of
+cases, rounding and formulas are checked as before. Whoever reviews the file checks that the
+import is the amount that the sentence means, and that the law doesn't tie it to the changed
+fact in another way. Names don't show that: for a destitute household only income received up
+to the date of application counts (7 CFR 273.10(e)(3)(iv)), so there the day moves the full
+month's allotment too.
 
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by

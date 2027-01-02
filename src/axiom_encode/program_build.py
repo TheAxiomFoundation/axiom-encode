@@ -17,6 +17,7 @@ and for the rest of a compiled formula, the engine's pinned commit has to be rig
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import tempfile
 from collections import Counter
@@ -49,6 +50,7 @@ from axiom_encode.program_compiled import (
 )
 from axiom_encode.program_forms import FORM
 from axiom_encode.program_formula_use import formula_names
+from axiom_encode.program_pairs import old_beside_new
 from axiom_encode.program_readings import other_readings
 from axiom_encode.program_stops import _NEVER, ANSWER
 from axiom_encode.program_year_join import imported_files
@@ -273,11 +275,13 @@ def assemble_and_build(
 ) -> Assembly:
     """The program for the slot map, once it could be built.
 
-    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, and
-    years that ``assemble`` takes.
+    ``inputs`` are the modules, facts, lists, facts that are worked out elsewhere, other
+    files of the repository and years that ``assemble`` takes.
     """
 
     assembly = assemble(slot_map, *inputs)
+    if pairs := old_beside_new(root, input_modules(assembly, inputs[0])):
+        assembly = refuse(assembly, pairs)
     if any(item.op == FORM for item in assembly.refusals):
         return assembly
     try:
@@ -291,4 +295,23 @@ def assemble_and_build(
         for entry in assembly.spec["transformations"]
     }
     more = other_readings(program, loaded, own)
+    more = [*more, *_other_files(root, assembly, inputs[0])]
     return refuse(assembly, more) if more else assembly
+
+
+def _other_files(
+    root: Path, assembly: Assembly, modules: Mapping[str, Module]
+) -> Iterator[Refusal]:
+    """Each loaded file that isn't any more what the assembler has read, records and
+    all. The composer and the engine read it a second time."""
+
+    for target in input_modules(assembly, modules):
+        if (module := modules.get(target)) is None:
+            continue  # refused already
+        try:
+            now = hashlib.sha256((root / module.path).read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now != module.sha256:
+            why = "its file has changed since the assembler read it: run it again"
+            yield Refusal(target, "scope", why)

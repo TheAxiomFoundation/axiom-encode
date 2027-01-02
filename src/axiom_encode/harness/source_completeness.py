@@ -66,6 +66,7 @@ from axiom_encode.checks import (
     partition_by_enforcement,
     retype,
 )
+from axiom_encode.edition_address import place_in_the_law
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.harness import answered_elsewhere, reviewed_readings
@@ -204,9 +205,16 @@ from .dated_poverty_share import (
     without_slash_dates,
 )
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .printed_formula_lines import worded_formula
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .stated_amounts import (
+    FindImport,
+    StatedAmounts,
+    import_finder_scope,
+    stated_amounts,
+)
 from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
@@ -2020,6 +2028,7 @@ _CFR_SPAN_ONLY_TITLE = "0"
 _CFR_PATH_CITATION = re.compile(
     r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
     r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
+    r"(?:--edition-\d{4}-(?:0[1-9]|1[0-2]))?+"
     + _CFR_CITATION_TAIL
     + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
     + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
@@ -2045,10 +2054,18 @@ class _CfrCitation:
         return self.title, self.part, self.section
 
 
+def _last_segment_of_place(address: str) -> str:
+    """The section or paragraph that an address names last, without its edition."""
+
+    return place_in_the_law(address.rstrip("/")).rsplit("/", 1)[-1]
+
+
 def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None:
     """Return title, part and section of a CFR section or paragraph unit."""
 
-    match = _CFR_UNIT_CITATION_PATH.fullmatch(corpus_citation_path.strip("/"))
+    match = _CFR_UNIT_CITATION_PATH.fullmatch(
+        place_in_the_law(corpus_citation_path.strip("/"))
+    )
     if match is None:
         return None
     return (
@@ -2805,7 +2822,8 @@ def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) ->
     if cfr_unit is None or not reason:
         return False
     unit_fragments = tuple(
-        part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
+        part.lower()
+        for part in place_in_the_law(corpus_citation_path.strip("/")).split("/")[5:]
     )
     if not unit_fragments:
         return False
@@ -2893,7 +2911,7 @@ def _imprecise_deferral_retry_shape(
             branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
     elif path and corpus_citation_path.startswith("us/statute/"):
         with contextlib.suppress(ValueError):
-            citation = parse_usc_citation(corpus_citation_path)
+            citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
             section = normalize_rulespec_path_segment(citation.section)
             fragments = "".join(
                 f"({normalize_rulespec_path_segment(part)})"
@@ -4165,10 +4183,11 @@ _US_CORPUS_CITATION_PATH = re.compile(r"us(?:-[a-z0-9]+)?/", flags=re.IGNORECASE
 # title number: `[42 U.S.C. 301 et seq., 401 et seq., ...]`. The continuation
 # numbers locate other statutes; they are not operative amounts to encode.
 # Require the bracket, U.S.C. marker, and repeated `et seq.` syntax so a nearby
-# substantive number remains subject to numeric recall.
+# substantive number remains subject to numeric recall. An `and` or `or` may
+# stand behind a comma of the list: `..., or 1381 et seq.]`.
 _BRACKETED_USC_ET_SEQ_CITATION_LIST = re.compile(
     r"\[\s*\d+\s+U\.?\s*S\.?\s*C\.?\s+\d+[a-z]?\s+et\s+seq\."
-    r"(?:\s*,\s*\d+[a-z]?\s+et\s+seq\.)+\s*\]",
+    r"(?:\s*,\s*(?:(?:and|or)\s+)?\d+[a-z]?\s+et\s+seq\.)+\s*\]",
     flags=re.IGNORECASE,
 )
 # US state eligibility manuals cite administrative-code sections such as
@@ -11017,6 +11036,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    find_import: FindImport | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -11043,6 +11063,9 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+
+    ``find_import`` finds the files behind an import. The check on printed limits
+    reads them for the stated amount of an import (`harness/stated_amounts.py`).
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -11080,7 +11103,10 @@ def analyze_complete_source_unit(
             extract_grounding = (
                 extract_numeric_grounding_occurrences or extract_numeric_occurrences
             )
-            with imported_judgment_scope(payload, imported_export_bindings):
+            with (
+                imported_judgment_scope(payload, imported_export_bindings),
+                import_finder_scope(find_import),
+            ):
                 read = functools.partial(
                     _analyze_rulespec_payload,
                     payload,
@@ -12046,6 +12072,7 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
+        extract_numeric_grounding_occurrences,
     )
     # A condition that other modules decide says nothing about a formula.
     if any(
@@ -14028,7 +14055,7 @@ def _paths_from_source_reference(
         and _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is not None
     )
     reference_aliases = _authoritative_source_unit_aliases(corpus_citation_path)
-    current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    current_section = _last_segment_of_place(corpus_citation_path)
     # Another citation of this unit after a designation list (`(a)(1), (2),
     # and 7 CFR 273.4(b)`) keeps the list on this unit. A bare `§ 4(b)` names
     # no title or part (`§ 4(b) of the Act`), so it does not count.
@@ -14451,7 +14478,7 @@ def _source_reference_targets_authoritative_unit(
         if candidate
     ):
         return True
-    current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    current_section = _last_segment_of_place(corpus_citation_path)
     return bool(
         current_section
         and re.search(
@@ -14469,7 +14496,8 @@ def _authoritative_source_unit_aliases(
 
     canonical = corpus_citation_path.rstrip("/")
     aliases = [canonical, _rulespec_target_base(canonical)]
-    parts = canonical.split("/")
+    place = place_in_the_law(canonical)
+    parts = place.split("/")
     if (
         len(parts) == 5
         and parts[:2] == ["us", "regulation"]
@@ -14488,7 +14516,7 @@ def _authoritative_source_unit_aliases(
         aliases.extend(
             (f"{title} USC {statute_section}", f"{title} U.S.C. {statute_section}")
         )
-    if us_code_unit_chain(canonical) is not None:
+    if us_code_unit_chain(place) is not None:
         # A finding names an item of this unit's list as in `42 U.S.C.
         # 1437c-1(b)(3)(A)(ii)`; the House prints that section with an en dash.
         title, section, *scope = parts[2:]
@@ -15716,7 +15744,7 @@ def _reason_identifies_blocker(
     """Bind a typed blocker to the legal section or concept named in prose."""
 
     target_path, _separator, symbol = blocker.partition("#")
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     target_instrument = _citation_instrument_identity(target_path)
     corpus_instrument = (
         _citation_instrument_identity(corpus_citation_path)
@@ -15781,7 +15809,7 @@ def _source_scope_identifies_blocker(
     ):
         return False
     target_path = blocker.partition("#")[0]
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     references = tuple(
         match
         for match in _EXPLICIT_LEGAL_SECTION_REFERENCE.finditer(source_scope_text)
@@ -18029,7 +18057,7 @@ def _reason_dependency_is_source_bound(
         ):
             return True
     try:
-        current_citation = parse_usc_citation(corpus_citation_path)
+        current_citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
     except ValueError:
         current_citation = None
     usc_dependencies = _qualified_usc_dependencies(reason)
@@ -18111,7 +18139,7 @@ def _reason_dependency_is_source_bound(
             return True
 
     current_section = normalize_rulespec_path_segment(
-        corpus_citation_path.rstrip("/").rsplit("/", 1)[-1].lower()
+        _last_segment_of_place(corpus_citation_path).lower()
     )
     for match in _PRECISE_DEFERRAL_DEPENDENCY.finditer(reason):
         if any(
@@ -18205,7 +18233,7 @@ def _reason_names_missing_same_act_dependency(
         strict_terminal=True,
     )
     if not exact_current_branch:
-        current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+        current_section = _last_segment_of_place(corpus_citation_path)
         branch_pattern = r"\s*".join(
             rf"\(\s*{re.escape(normalize_rulespec_path_segment(part))}\s*\)"
             for part in path
@@ -22203,7 +22231,7 @@ def _current_statute_branch_patterns(
 
     if corpus_citation_path.startswith("us/statute/"):
         try:
-            citation = parse_usc_citation(corpus_citation_path)
+            citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
         except ValueError:
             return ()
         complete_usc_branch = (*citation.fragments, *path)
@@ -22482,7 +22510,7 @@ def _branch_reason_citation_form(
         return None
     if unit.startswith("us/statute/"):
         try:
-            citation = parse_usc_citation(unit)
+            citation = parse_usc_citation(place_in_the_law(unit))
         except ValueError:
             return None
         fragments = "".join(
@@ -34637,6 +34665,10 @@ def _companion_test_issues(
             )
         )
 
+    # A yearly amount that an agency works out and prints, for every demand on its sentence.
+    answered_printed = answered_elsewhere.Printed(
+        readings, source_text, unmet=unmet_readings
+    )
     for branch in missing_formula_branches:
         unbound_diagnostic = _unbound_matching_formula_rules(
             branch,
@@ -34702,6 +34734,8 @@ def _companion_test_issues(
                 formula_output_binding_details[branch] = source_binding_detail
             if absorbed_demand_sink is not None:
                 absorbed_demand_sink.append((branch, None))
+            continue
+        if answered_printed.frees_clause(branch):
             continue
         source_excerpt = _bounded_source_feedback_excerpt(branch.text)
         source_location = f"characters {branch.start}:{branch.end}"
@@ -34791,7 +34825,7 @@ def _companion_test_issues(
                 f"{dependency_detail}{row_count_detail} "
                 "Each formula branch needs distinct executed "
                 "test evidence; an internal formula-clause ordinal is not a legal "
-                "paragraph number.",
+                "paragraph number." + answered_printed.advice([branch]),
                 check=CHECK_TESTS_FORMULA_BRANCH_UNWITNESSED,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected="executed case reaching the branch computation",
@@ -34818,7 +34852,10 @@ def _companion_test_issues(
         )
     )
     answered_numbers = answered_elsewhere.Places(
-        readings, "case_at_number", unmet=unmet_readings
+        readings,
+        "case_at_number",
+        unmet=unmet_readings,
+        also=answered_printed.frees_size if answered_printed else None,
     )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
@@ -34858,6 +34895,9 @@ def _companion_test_issues(
         for name, rule_cases in row_asserted_by_rule.items()
     }
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
+    amounts_of_imports = functools.cache(
+        lambda: stated_amounts(module_payload, test_cases or ())
+    )
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
     for branch, boundary in (
@@ -34876,7 +34916,8 @@ def _companion_test_issues(
             source_text[max(0, branch.start - 256) : branch.start],
             corpus_citation_path,
         )
-        if _branch_boundary_test_witnesses(
+        boundary_witnesses = functools.partial(
+            _branch_boundary_test_witnesses,
             branch,
             boundary,
             place_context=place_context,
@@ -34892,6 +34933,13 @@ def _companion_test_issues(
             source_interval_and_polarity=conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
             ),
+        )
+        if boundary_witnesses() or (
+            (stated := amounts_of_imports())
+            and boundary_witnesses(
+                stated=stated,
+                imported_input_reads=stated.reads(imported_input_reads),
+            )
         ):
             continue
         if execution_evidence is not None and partnership_content is not None:
@@ -35070,6 +35118,9 @@ def _companion_test_issues(
                     principal_rule_paths=principal_rule_paths,
                 )
                 + answered_numbers.advice(
+                    value for _branch, value in missing_boundaries
+                )
+                + answered_printed.advice(
                     value for _branch, value in missing_boundaries
                 ),
                 check=CHECK_TESTS_BOUNDARY_UNEXERCISED,
@@ -35753,7 +35804,11 @@ def _companion_test_issues(
             # A condition has its answer elsewhere only if no pair of this file fits it.
             # It stays on the list until here, so that no other one gets its pair.
             answered_pairs = answered_elsewhere.Places(
-                readings, "pair", "opening", unmet=unmet_readings
+                readings,
+                "pair",
+                "opening",
+                unmet=unmet_readings,
+                also=answered_printed.frees_condition if answered_printed else None,
             )
             still_open = tuple(
                 branch
@@ -35847,7 +35902,8 @@ def _companion_test_issues(
                             *formula_environment,
                         },
                     )
-                    + answered_pairs.advice(missing_exception_branches),
+                    + answered_pairs.advice(missing_exception_branches)
+                    + answered_printed.advice(missing_exception_branches),
                     check=CHECK_TESTS_EXCEPTION_PAIR_MISSING,
                     subject=exception_subject,
                     expected="same-period positive/blocking case pair",
@@ -35974,12 +36030,14 @@ def _companion_test_issues(
             )
         )
     for branch, direction in missing_rounding_formula:
+        if answered_printed.frees_clause(branch):
+            continue
         issues.append(
             ValidationIssue(
                 "[complete-source-unit:tests] A source-stated "
                 f"{direction} rounding rule at "
                 f"{_branch_citation(corpus_citation_path, branch)} is absent from "
-                "the principal formula.",
+                "the principal formula." + answered_printed.advice([branch]),
                 check=CHECK_TESTS_ROUNDING_FORMULA_ABSENT,
                 subject=_branch_subject(corpus_citation_path, branch),
                 expected=f"{direction} rounding in the principal formula",
@@ -35987,7 +36045,11 @@ def _companion_test_issues(
                 evidence=branch.text,
             )
         )
-    missing_rounding_tests = _unmatched_evidence_obligations(rounding_witnesses)
+    missing_rounding_tests = tuple(
+        obligation
+        for obligation in _unmatched_evidence_obligations(rounding_witnesses)
+        if not answered_printed.frees_clause(obligation[0])
+    )
     if missing_rounding_tests:
         rendered = ", ".join(
             _branch_citation(corpus_citation_path, branch)
@@ -36016,7 +36078,10 @@ def _companion_test_issues(
                 "removes this demand — declare `module.deferred_outputs: "
                 "[{output: <namespaced branch output>, reason: <names the exact "
                 "missing dependency citations>}]` instead of encoding a "
-                "speculative mechanism.",
+                "speculative mechanism."
+                + answered_printed.advice(
+                    branch for branch, _direction in missing_rounding_tests
+                ),
                 check=CHECK_TESTS_ROUNDING_UNWITNESSED,
                 subject=_branch_subject(
                     corpus_citation_path, missing_rounding_tests[0][0]
@@ -36025,6 +36090,7 @@ def _companion_test_issues(
                 found=f"missing at {rendered}",
             )
         )
+    issues.extend(answered_printed.notes())
     return issues
 
 
@@ -42641,8 +42707,15 @@ def _formula_has_printed_arithmetic_shape(
     refused. Where it demanded nothing, a name that states no
     printed name may stand for any that is left, as before, and a table lookup
     counts as its operand.
+
+    A clause whose formula stands on a line of its own (`printed_formula_lines`) asks
+    for the shape of that whole line.
     """
 
+    if (worded := worded_formula(raw_text, source_text)) is not None:
+        return _formula_arithmetic_topology(
+            worded, environment={}
+        ) == _formula_arithmetic_topology(formula, environment=environment)
     printed = _whole_printed_formula(printed_text)
     topology = _explicit_source_arithmetic_topology(printed_text)
     # A reference that the cleaning took out of the formula may be part of a name.
@@ -43574,6 +43647,7 @@ def _case_dependency_environment(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
     changed_input_names: set[str] | None = None,
+    held_amounts: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate an acyclic reached subset of local principal outputs.
 
@@ -43583,6 +43657,8 @@ def _case_dependency_environment(
     changed input. The replay keeps one only while every name the rule's formula
     reads, reached or not, has the same value. An unresolved import also needs
     provider evidence that it cannot read the changed input.
+    ``held_amounts`` are the stated amounts of imports that the changed input leaves
+    as they are (`harness/stated_amounts.py`).
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
@@ -43605,7 +43681,12 @@ def _case_dependency_environment(
             return {}
         environment[name] = value
 
-    resolved: dict[str, Any] = {}
+    resolved: dict[str, Any] = {
+        name: value
+        for name, value in (held_amounts or {}).items()
+        if name in candidates and name not in environment
+    }
+    environment.update(resolved)
     # Resolve Judgment bridges before admitting legacy Judgment assertions, so
     # a fallback cannot supply a resolved local read for another bridge.
     settle_legacy_judgments = bridged_judgments is None
@@ -46469,6 +46550,7 @@ def _branch_boundary_test_witnesses(
     | None = None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
     source_interval_and_polarity: tuple[_NumericInterval, int] | None = None,
+    stated: StatedAmounts | None = None,
 ) -> set[tuple[str, str]]:
     witnesses: set[tuple[str, str]] = set()
     if source_interval_and_polarity is not None:
@@ -46501,6 +46583,8 @@ def _branch_boundary_test_witnesses(
             witness = (rule_name, f"case:{id(case)}")
             if witness in witnesses:
                 continue
+            # Beside a kept result the matched comparison itself has to decide.
+            result_is_kept = bool(held_judgments or stated)
             execution = _case_formula_execution(
                 rule,
                 case,
@@ -46573,6 +46657,7 @@ def _branch_boundary_test_witnesses(
                         source_boolean_polarity=replay_polarity,
                         root_rule=rule,
                         root_execution=execution,
+                        stated=stated,
                     )
                     return _formula_execution_binds_boundary(
                         bound_execution,
@@ -46595,9 +46680,9 @@ def _branch_boundary_test_witnesses(
                                 matched_comparison=comparison
                             )
                         )
-                        if held_judgments
+                        if result_is_kept
                         else None,
-                    ) and (bool(held_judgments) or replay_changes_effect())
+                    ) and (result_is_kept or replay_changes_effect())
 
                 if selector_names and any(
                     numeric_value_is_grounded(value, (boundary,))
@@ -48066,6 +48151,7 @@ def _boundary_case_changes_formula_effect(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     dependency_environment: dict[str, Any] | None = None,
     matched_comparison: ast.Compare | None = None,
+    stated: StatedAmounts | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -48113,6 +48199,7 @@ def _boundary_case_changes_formula_effect(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=set(),
+            stated=stated,
         )
         if comparison_value is None:
             return False
@@ -48150,6 +48237,11 @@ def _boundary_case_changes_formula_effect(
                 held_judgments=held_judgments,
                 imported_input_reads=imported_input_reads,
                 changed_input_names=changed_input_names,
+                held_amounts=stated.kept(
+                    changed_input_names, dependency_environment or {}
+                )
+                if stated
+                else None,
             )
             candidate_selector_values = tuple(
                 value
@@ -48235,6 +48327,7 @@ def _boundary_case_changes_formula_effect(
                         held_judgments=held_judgments,
                         imported_input_reads=imported_input_reads,
                         changed_input_names=changed_input_names,
+                        stated=stated,
                     )
                     if (
                         candidate_comparison_value is None
@@ -48260,6 +48353,7 @@ def _causal_boundary_comparison_value(
     held_judgments: Mapping[str, _BridgedJudgment] | None,
     imported_input_reads: _ImportedInputReads | None,
     changed_input_names: set[str],
+    stated: StatedAmounts | None = None,
 ) -> bool | None:
     """Isolate the matched comparison from other reads of the boundary input."""
 
@@ -48310,6 +48404,9 @@ def _causal_boundary_comparison_value(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=changed_input_names,
+            held_amounts=stated.kept(changed_input_names, dependency_environment)
+            if stated
+            else None,
         )
         replay = _case_formula_execution(
             root_rule,

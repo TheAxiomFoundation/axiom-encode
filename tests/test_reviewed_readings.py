@@ -433,6 +433,123 @@ def test_other_number(monkeypatch, tail, check):
     )
 
 
+ONE = "one of the classes"
+
+
+def named(text, phrase):
+    """A reviewed entry that says: these words of the text name a class."""
+    place = dict(text=phrase, physical_start=text.index(phrase))
+    return entry(CLASS) | dict(source_text_sha256=rr.text_sha256(text)) | place
+
+
+def words_left(monkeypatch, tail, phrase=ONE):
+    """What is asked of a clause with number words, which the clause check reads."""
+    _text, payload, cases = candidate(CLASS)
+    text = f"The award equals blue gain plus net cost for {tail}."
+    payload["rules"][0]["metadata"]["proof"]["atoms"][0]["source"]["excerpt"] = text
+    row = named(text, phrase) if phrase else None
+    reader = vp.extract_typed_numeric_occurrences_from_text
+    more = dict(extract_numeric_grounding_occurrences=reader)
+    found = findings(monkeypatch, text, payload, cases, row, **more)
+    return [issue.check.rpartition("/")[2] for issue in found]
+
+
+def test_an_entry_settles_the_number_word_in_its_phrase(monkeypatch):
+    assert words_left(monkeypatch, ONE, None) == ["formula-branch-unwitnessed"]
+    assert words_left(monkeypatch, ONE) == []
+    assert words_left(monkeypatch, "twenty-one classes", "twenty-one classes") == []
+
+
+@pytest.mark.parametrize(
+    "tail,phrase",
+    [
+        # The same word at another place, before the phrase and behind it.
+        (f"{ONE} and one of the groups", ONE),
+        (f"one of the groups and {ONE}", ONE),
+        (f"{ONE} and {ONE}", ONE),
+        # Other words, also right beside the number word.
+        (ONE, "the classes"),
+        (ONE, "of the classes"),
+        (ONE, "net cost for"),
+        # A number of which the phrase holds only a part.
+        (f"twenty-{ONE}", ONE),
+        ("one hundred classes", "one"),
+        ("one percent of the classes", "one"),
+        ("one-half of the classes", "one"),
+    ],
+)
+def test_a_number_word_outside_the_phrase_stays(monkeypatch, tail, phrase):
+    assert "formula-branch-unwitnessed" in words_left(monkeypatch, tail, phrase)
+
+
+def test_a_number_word_goes_only_with_a_reviewed_class():
+    words = f"{ONE} of calendar year 2016"
+    text = f"The award for {words} is 25."
+    branch = sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text))
+    row = named(text, words)
+    proven = {key: value for key, value in row.items() if key != "reviewer"}
+
+    def taken(row):
+        found = rr.annotate(
+            branch,
+            text,
+            [row],
+            vp.extract_typed_numeric_inventory_occurrences_from_text,
+            vp.extract_typed_numeric_occurrences_from_text,
+        )
+        return [text[a:b] for a, b in found.structural_numeric_spans]
+
+    assert taken(row) == ["one"]
+    assert taken(proven) == []
+    assert taken(row | dict(reading="replaced_wording")) == []
+    assert taken(row | dict(reading="hypothetical")) == []
+
+
+def test_a_number_word_goes_only_in_the_phrase_of_its_own_entry():
+    other = "two of the groups"
+    text = f"The award is paid for {ONE} and for {other}."
+    branch = sc.SourceStructureBranch((), "formula-clause", "", text, 0, len(text))
+
+    def taken(*rows):
+        found = rr.annotate(
+            branch,
+            text,
+            rows,
+            vp.extract_typed_numeric_inventory_occurrences_from_text,
+            vp.extract_typed_numeric_occurrences_from_text,
+        )
+        return [text[a:b] for a, b in found.structural_numeric_spans]
+
+    replaced = named(text, other) | dict(reading="replaced_wording")
+    assert taken(named(text, ONE), replaced) == ["one"]
+    assert taken(named(text, ONE), named(text, other)) == ["one", "two"]
+
+
+def test_a_number_word_in_a_class_says_nothing_of_the_rounding(monkeypatch):
+    text = f"The award equals blue gain plus net cost for {ONE}, rounded up to the nearest dollar."
+    _text, payload, _cases = candidate(CLASS)
+    (rule,) = payload["rules"]
+    rule["metadata"]["proof"]["atoms"][0]["source"]["excerpt"] = text
+    rule["versions"][0]["formula"] = "ceil(blue_gain + net_cost)"
+    cases = [
+        dict(
+            period="2021",
+            input=dict(blue_gain=gain, net_cost=0, other=0),
+            output=dict(award=award),
+        )
+        for gain, award in ((0, 0), (10, 10), (10.4, 11))
+    ]
+    reader = vp.extract_typed_numeric_occurrences_from_text
+
+    def asked(row):
+        more = dict(extract_numeric_grounding_occurrences=reader)
+        found = findings(monkeypatch, text, payload, cases, row, **more)
+        return {issue.check.rpartition("/")[2] for issue in found}
+
+    assert "rounding-unwitnessed" in asked(None)
+    assert asked(named(text, ONE)) == set()
+
+
 def test_inventory(monkeypatch):
     text = CLASS + " and " + CLASS
     monkeypatch.setattr(rr, "load", lambda: [entry(text)])
@@ -498,7 +615,7 @@ def pair_of(first, last, *outputs):
     ]
 
 
-def findings(monkeypatch, text, payload, cases, row):
+def findings(monkeypatch, text, payload, cases, row, **more):
     monkeypatch.setattr(rr, "load", lambda: rr.parse(json.dumps(row) if row else ""))
     return sc.analyze_complete_source_unit(
         json.dumps(payload),
@@ -508,6 +625,7 @@ def findings(monkeypatch, text, payload, cases, row):
         extract_numeric_occurrences=vp.extract_typed_numeric_inventory_occurrences_from_text,
         extract_named_scalars=vp.extract_named_scalar_occurrences,
         numeric_value_is_grounded=vp.numeric_value_is_grounded,
+        **more,
     ).issues
 
 

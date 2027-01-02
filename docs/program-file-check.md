@@ -52,6 +52,47 @@ Anything more is refused, a changed companion test included. The functions that 
 
 **Known exception.** `us-mo/manual/dss/snap/1115-000-00/1115-035-00/1115-035-25/block-1.yaml` in rulespec-us stands outside the four folders. While nobody changes it, it passes, because the check looks at changed files only. A change to it is refused, a deletion isn't. Its companion test holds no rules, so a change to that passes.
 
+### Pages that set a rule
+
+`programs assemble` accepts text in a rule’s `description` and `visibility`. Joined definitions must agree on `visibility`.
+
+**A page that is loaded.** Its `sets` record replaces a derived rule with a derived rule of that page. The entity, value type, unit and period must match. No two loaded pages may set the same rule. The replacement must cover the request’s days. The record has a `target`, a `value` and a `basis`, and the basis has a `delegation` and no other key.
+
+**The record behind it.** `source_relation.basis.delegation` cites a `delegates` record. It stands in another loaded file of the rule’s own jurisdiction and names exactly the rule that is replaced. If the law’s file has no such record, that file has to be encoded with one first. The `authority` field isn’t checked. The generated program loads the file it cites, and `--check` checks that file’s signature.
+
+**Records of several years.** The assembler looks in the original files, so a page may cite either copy of a delegation repeated in two loaded years in the pool. Two yearly pages cite the same copy. If the cited file is a year of a declared series, each declared year that the program covers needs a record about this rule. The same holds for a page with a file for each year: each of these files needs its own `sets` record about the rule. An older file that no series declares isn’t compared with a later one. The shared year join compares a repeated record’s target and delegation citation as written. For example, two years may both cite `law#gives` or both cite `law.yaml#gives`. Mixing those spellings produces the join’s existing refusal. When each year names its own local parameter in `restates.value`, use `module#rule` without `.yaml`. The join maps those two different module addresses to the first year’s parameter.
+
+The assembler accepts the file’s `.yaml` suffix in delegation and restatement addresses. It refuses the suffix in `sets.target` and `sets.value`. An omitted page still counts under either spelling.
+
+The delegation refusal says when the cited file is outside the request’s pool or the assembler has not read it. When the assembler reads a file in the pool, it can identify a missing record, a different kind of record or a delegation for another rule.
+
+**A page that says a rule again.** A `restates` record may give the address of a parameter of its own file in `value`. If the restated rule is loaded and both are plain numbers that differ on a day of the program, a note gives both addresses and both numbers. A `target` that stands nowhere in the repository gets a note too. Neither note refuses the program.
+
+**A page that is left out.** The assembler goes through every file of the program’s State and of its country, in the pool or not. A page counts if it sets a rule on a day on which an output depends on that rule. A page whose amount is missing or stands in another file counts on every day. The years of a joined rule count as one rule. A default or a listed fact does not hide a page. A file that may have such a record and can’t be read is refused by its name.
+
+If no loaded page sets the rule, the refusal names the rule and every such page by its full address. If another page is loaded for the rule, the request can leave a page out with a reason:
+
+```yaml
+unfilled:
+  - slot: us:regulations/7-cfr/999#allowance
+    unit: us-xx:policies/agency/other-page
+    note: Why this page does not count for the program.
+```
+
+One entry is for one page and one rule. It is refused if that page does not set that rule on a day of the program, or if the program loads the page. The reason alone isn’t enough: as long as no other page is loaded for the rule, the program needs this one. The assembler checks a page’s replacements when it loads the page.
+
+If a program needs two pages that set the same rule, no request can do it. One of them has to be encoded again without its record for this rule.
+
+### What a request may name
+
+A program loads files of its own State and of its country, and no others. That includes imports and declared years.
+
+Each entry of `pool` and `report_unread` is the address of a file or a folder, such as `us-xx:policies/agency/manual`: without `.yaml`, without the name of a rule and without a slash at the end. It has to match a file that the assembler reads. A key may stand only once in a table of the request.
+
+The output and the report repeat what the request says under `unfilled` and `acknowledged_incomplete`. They also name a file under `report_unread` that works out a fact the program asks for.
+
+When the program is built, the assembler reads each loaded file once more. It refuses a file that has changed since it was read.
+
 ## What is compared with what
 
 The new state is GitHub's merge of the pull request with main, or the merge group. A merge group is checked pull request by pull request, each against the one before it. The first old state is the newest commit on main's own line that the new state contains. Git's merge base would not do: it can name a commit of a merged branch that never stood on main. Without the whole history the check refuses.

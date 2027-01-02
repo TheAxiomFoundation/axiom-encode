@@ -1,0 +1,1 @@
+The completeness check reads a bracketed list of U.S. Code sections as references also when "and" or "or" follows a comma and precedes a section, as in "[42 U.S.C. 301 et seq., 1201 et seq., or 1381 et seq.]". Each section still needs its own "et seq."

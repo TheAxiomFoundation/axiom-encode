@@ -459,6 +459,7 @@ def parse(raw):
 def _parse(raw, seen):
     """``seen`` holds the entry that is being read, and nothing if no line can be read."""
     entries = {}
+    years = {}
     number_ranges = {}
     for line in raw.splitlines():
         if not line:
@@ -523,8 +524,15 @@ def _parse(raw, seen):
             require(all(end <= a or b <= start for a, b in ranges))
             ranges.append((start, end))
             key = (*key, "no_amount")
-        require(key not in entries, "physical_start (a second entry for this place)")
-        entries[key] = row
+        # Entries for the printed amounts of different years can name one place.
+        days = answered_elsewhere.days(row) if extra == "answered_by" else None
+        taken = years.setdefault(key, [])
+        require(
+            not taken or days and answered_elsewhere.apart(days, taken),
+            "physical_start (a second entry for this place)",
+        )
+        taken.append(days)
+        entries[key, days] = row
         registry._one_line(row["reason"], "reason")
         check_review(row)
         for field in ("not_examined", "reviewer_must_verify"):
@@ -706,19 +714,40 @@ def local(branch, text, spans):
                 yield start - branch.start, end - branch.start
 
 
-def annotate(branch, text, rows, extract):
+def annotate(branch, text, rows, extract, read):
+    """Take the numbers inside accepted phrases out of what a formula has to use.
+
+    ``extract`` doesn't find "one", "two" or "three" alone. ``read``, the reader of that
+    demand, does. Such a word goes too, as a whole, if a reviewed entry says that its
+    phrase names a class.
+    """
     from dataclasses import replace
 
-    spans = list(local(branch, text, numeric(rows)))
-    if not spans:
+    from . import source_completeness as sc
+
+    phrases = list(local(branch, text, numeric(rows)))
+    if not phrases:
         return branch
-    numbers = tuple(
-        (n.start, n.end)
-        for n in extract(branch.text)
-        if any(a <= n.start < n.end <= b for a, b in spans)
-    )
+    classes = [r for r in rows if r["reading"] == "names_a_class" and "reviewer" in r]
+    classes = list(local(branch, text, map(span, classes)))
+
+    def inside(number, spans):
+        return any(a <= number.start < number.end <= b for a, b in spans)
+
+    numbers = [n for n in extract(branch.text) if inside(n, phrases)]
+    if classes:
+        numbers += [
+            n
+            for n in read(branch.text)
+            if inside(n, classes)
+            and re.fullmatch(
+                sc._ENGLISH_CARDINAL_PHRASE, branch.text[n.start : n.end], re.I
+            )
+        ]
     return replace(
-        branch, structural_numeric_spans=branch.structural_numeric_spans + numbers
+        branch,
+        structural_numeric_spans=branch.structural_numeric_spans
+        + tuple((n.start, n.end) for n in numbers),
     )
 
 
@@ -1118,6 +1147,7 @@ def evaluate(
     failures,
     bindings,
     extract,
+    read,
 ):
     from . import source_completeness as sc
 
@@ -1184,7 +1214,8 @@ def evaluate(
         try:
             if "answered_by" in row:
                 try:
-                    require(answered_elsewhere.shown(row, text, payload, cases or []))
+                    shown = answered_elsewhere.shown
+                    require(shown(row, text, payload, cases or [], beside=found))
                 except answered_elsewhere.Contradiction as exc:
                     # The finding for this place names the two cases.
                     row = row | {"found": str(exc)}
@@ -1233,7 +1264,8 @@ def evaluate(
         failures.append((cite, row))
     if accepted:
         clauses = {
-            annotate(b, text, accepted, extract): names for b, names in clauses.items()
+            annotate(b, text, accepted, extract, read): names
+            for b, names in clauses.items()
         }
     return tuple(accepted), clauses
 

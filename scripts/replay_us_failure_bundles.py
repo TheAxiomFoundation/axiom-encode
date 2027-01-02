@@ -76,6 +76,7 @@ import yaml
 
 if TYPE_CHECKING:
     from axiom_encode.harness.imported_export_evidence import ResolvedImportedExport
+    from axiom_encode.harness.stated_amounts import FindImport
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURE_ROOT = REPO_ROOT / "tests/fixtures/us_replay_benchmark"
@@ -471,6 +472,18 @@ def import_export_bindings(case: ReplayCase) -> tuple[ResolvedImportedExport, ..
     return tuple(bindings)
 
 
+def import_finder(case: ReplayCase) -> FindImport:
+    """Find the files behind an import in the case's own context modules."""
+
+    def find(item: str, importer: str | None) -> tuple[str, str] | None:
+        prefix = importer.partition(":")[0] if importer else case.policy_prefix
+        key = _context_key(item, prefix)
+        content = case.context.get(key) if key is not None else None
+        return None if content is None else (f"{key}.yaml", content)
+
+    return find
+
+
 def resolved_deferral_outputs(case: ReplayCase) -> tuple[tuple[str, ...], list[str]]:
     """Mirror ``ValidatorPipeline._complete_source_unit_deferred_outputs``.
 
@@ -561,6 +574,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
     if use_context:
         bindings, unresolved_imports = import_symbol_contents(case)
         export_bindings = import_export_bindings(case)
+        find_import = import_finder(case)
         deferral_outputs, unresolved_deferrals = resolved_deferral_outputs(case)
         aliases = _authenticated_same_act_aliases_from_metadata(
             dict(case.source_metadata) if case.source_metadata else None
@@ -568,6 +582,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
     else:
         bindings, unresolved_imports = [], []
         export_bindings = ()
+        find_import = None
         deferral_outputs, unresolved_deferrals = (), []
         aliases = ()
     result: dict[str, Any] = {
@@ -608,6 +623,7 @@ def replay_case(case: ReplayCase, *, use_context: bool = True) -> dict[str, Any]
             artifact_numeric_bindings=numeric_bindings,
             imported_symbol_contents=bindings,
             imported_export_bindings=export_bindings,
+            find_import=find_import,
             resolved_dependency_outputs=deferral_outputs,
             authenticated_same_act_aliases=aliases,
             # A fixture records no amendment documents, so the replay reads

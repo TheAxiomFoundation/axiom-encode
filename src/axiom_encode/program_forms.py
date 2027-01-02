@@ -14,7 +14,8 @@ its rule. What a formula reads, and on which days, the engine is asked itself
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping
 from datetime import date
 from typing import Any
 
@@ -47,13 +48,25 @@ RULES = {
         "name kind source_relation source verification".split()
     ),
 }
+#: Keys of a rule that change no result, whatever its kind. The engine takes a
+#: ``description`` for a text and doesn't read ``visibility``. Here each has to be a text.
+WITHOUT_EFFECT = frozenset({"description", "visibility"})
 #: The keys of the part that is named like its kind.
 BODIES = {
     "data_relation": frozenset("arity predicate arguments".split()),
     "source_relation": frozenset("type target authority".split()),
 }
-#: What a file may say about its sources. The engine changes no result for these.
-SOURCES = frozenset({"delegates", "restates"})
+#: What a file may say about its sources. For ``sets`` the engine puts one rule in the
+#: place of another. The assembler follows that for a rule of this file only (``_set``).
+#: The others change no result. A ``value`` of ``restates`` names the parameter of this
+#: file that says again what the target says.
+SOURCES = {
+    "delegates": frozenset(),
+    "restates": frozenset({"value"}),
+    "sets": frozenset({"value", "basis"}),
+}
+#: What the ``basis`` of a ``sets`` may say.
+BASIS = frozenset({"delegation"})
 VERSION = frozenset("effective_from effective_to formula values".split())
 _BODY = ("formula", "values")
 #: What the assembler reads as text.
@@ -92,6 +105,12 @@ class _LawFile(_LIBYAML or yaml.SafeLoader):
         return made
 
 
+def load_strictly(text: bytes) -> Any:
+    """What a file says. No key may stand twice in one table."""
+
+    return yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
+
+
 def _refuse_other_writing(text: bytes) -> None:
     file, inside = _LawFile(text), []
     while file.check_event():
@@ -118,18 +137,28 @@ def _alike(word: str, a_text: bool) -> bool:
     return bool(_ALIKE.fullmatch(word)) and sum(map(str.isdigit, word)) <= _DIGITS
 
 
-def load_law_file(text: bytes) -> tuple[Any, tuple[tuple[str, str], ...]]:
+def load_law_file(
+    text: bytes, target: str = ""
+) -> tuple[Any, tuple[tuple[str, str], ...]]:
     """What a file says, and (rule, form) of each form that isn't on the list. A form of
-    the file itself has no rule. The names of such a file still count: no program loads
-    it, but a reader may mean it.
+    the file itself has no rule. ``target`` is the file's own address. The names of such
+    a file still count: no program loads it, but a reader may mean it.
     """
 
     if _LIBYAML is None:
         raise NotRead("this PyYAML is built without libyaml, on which the engine reads")
     _refuse_other_writing(text)
-    data = yaml.load(text, Loader=_LawFile)  # noqa: S506 - a SafeLoader
-    shown = _other_forms(data) if isinstance(data, Mapping) else ()
-    return data, tuple(dict.fromkeys(shown))
+    data = load_strictly(text)
+    shown = _other_forms(data, target) if isinstance(data, Mapping) else ()
+    # An unresolved name can cite the first refusal of a file.
+    return data, tuple(sorted(set(shown)))
+
+
+def address(said: Any) -> str:
+    """A rule's address as the encoder reads it, which takes the file with ``.yaml`` too."""
+
+    file, sign, name = str(said or "").strip().partition("#")
+    return f"{file.removesuffix('.yaml')}{sign}{name}"
 
 
 def _quotes(value: Any) -> str:
@@ -138,7 +167,7 @@ def _quotes(value: Any) -> str:
     return "; write it in quotes" if isinstance(value, bool | int | float) else ""
 
 
-def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
+def _other_forms(data: Mapping[Any, Any], target: str) -> Iterator[tuple[str, str]]:
     module, rules = data.get("module") or {}, data.get("rules") or []
     yield from (("", f"the key {key}") for key in data if key not in FILE)
     if isinstance(module, Mapping):
@@ -153,14 +182,26 @@ def _other_forms(data: Mapping[Any, Any]) -> Iterator[tuple[str, str]]:
                 raise NotRead(sign + _quotes(path))
     else:
         yield "", "a module that isn't a mapping"
-    for rule in rules if isinstance(rules, list) else ():
+    rules = rules if isinstance(rules, list) else []
+    names = Counter(
+        str(rule.get("name")) for rule in rules if isinstance(rule, Mapping)
+    )
+    for name in names:
+        if names[name] > 1:  # The assembler finds a rule by its name.
+            yield name, "a name that two entries of the file have"
+    own = {
+        f"{target}#{rule.get('name')}"
+        for rule in rules
+        if isinstance(rule, Mapping) and rule.get("kind") == "parameter"
+    }
+    for rule in rules:
         if isinstance(rule, Mapping):
-            yield from ((str(rule.get("name")), form) for form in _of_a_rule(rule))
+            yield from ((str(rule.get("name")), form) for form in _of_a_rule(rule, own))
         else:
             yield "", "a rule that isn't a mapping"
 
 
-def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
+def _of_a_rule(rule: Mapping[Any, Any], own: Collection[str]) -> Iterator[str]:
     name, kind = rule.get("name", ""), rule.get("kind")
     if not isinstance(name, str):  # A report has to say it as the file does.
         raise NotRead("a rule name that isn't text")
@@ -169,8 +210,9 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
     if not isinstance(kind, str) or kind not in RULES:
         yield f"the kind {kind}"
         return
-    yield from (f"the key {key}" for key in rule if key not in RULES[kind])
-    for key in _TEXTS:
+    listed = RULES[kind] | WITHOUT_EFFECT
+    yield from (f"the key {key}" for key in rule if key not in listed)
+    for key in (*_TEXTS, *sorted(WITHOUT_EFFECT)):
         if key in rule and not isinstance(rule[key], str):
             # An entity has to be one word, and 5 in quotes isn't.
             advice = "" if key == "entity" else _quotes(rule[key])
@@ -183,9 +225,33 @@ def _of_a_rule(rule: Mapping[Any, Any]) -> Iterator[str]:
         yield f"a {kind} or versions of another shape"
         return
     keys, said = BODIES.get(kind, frozenset()), str(body.get("type"))
-    yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     if kind == "source_relation" and said not in SOURCES:
         yield f"a source_relation of the type {said}"
+    elif kind == "source_relation":
+        keys |= SOURCES[said]
+        if said == "restates" and "value" in body and address(body["value"]) not in own:
+            yield (
+                "a source_relation.value that names no parameter of this file; write "
+                "the address of one, or leave the key out"
+            )
+        for key in ("target", "value") if said == "sets" else ():
+            if not address(body.get(key)):
+                yield f"a source_relation of the type sets without a {key}"
+            elif str(body[key]).strip() != address(body[key]):
+                yield (
+                    f"a source_relation.{key} with the .yaml of its file, under which "
+                    "the engine finds no rule"
+                )
+        basis = body.get("basis", {})
+        if said == "sets" and not isinstance(basis, Mapping):
+            yield "a source_relation.basis that isn't a mapping"
+        elif said == "sets":
+            yield from (
+                f"the key source_relation.basis.{key}"
+                for key in basis
+                if key not in BASIS
+            )
+    yield from (f"the key {kind}.{key}" for key in body if key not in keys)
     pair = body.get("arguments", [])
     if not isinstance(pair, list) or not all(isinstance(one, str) for one in pair):
         yield f"a value of {kind}.arguments that isn't a list of texts"
