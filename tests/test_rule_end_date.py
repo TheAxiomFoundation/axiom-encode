@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,10 +16,10 @@ import pytest
 import yaml
 
 import axiom_encode.cli as cli
-import axiom_encode.retired_source_metadata_workflow as signing_run
 from axiom_encode import (
     reviewed_replacement_pin_cascade,
     rule_end_date,
+    stated_day,
     validation_waiver_migration,
 )
 from axiom_encode.dated_rule_join import SERIES_FORMAT, SERIES_PATH
@@ -40,7 +40,7 @@ from scripts.enforce_attempt_budget import is_retired_source_metadata_plan
 from scripts.expand_source_bundle_input import compact, expand
 from tests.environment_assertions import Names
 from tests.test_cli import TestGuardGenerated as _GuardFixtures
-from tests.test_cli import _bind_test_corpus_release
+from tests.test_cli import _write_active_corpus_row, _write_test_rulespec_toolchain
 from tests.test_retired_source_metadata_cli import (
     BROKER,
     ENCODER,
@@ -79,6 +79,9 @@ NEW_TABLE = "One person: $1,150. Two persons: $1,500."
 BODY = "\n".join(
     (OLD_TABLE, "Older people keep 90 percent.", FIRST_DAY, NEW_AMOUNT, CHANGED)
 )
+# The row after it in the same file of the law release.
+NEXT = "us/statute/26/2"
+NEXT_TEXT = "Nobody pays a fee."
 
 RULES = """rules:
   - name: pregnant_limit
@@ -148,7 +151,6 @@ AMOUNT = {
     "rule": "pregnant_limit",
     "amount": "1.85",
     "corpus_citation_path": CITATION,
-    "quote": NEW_AMOUNT,
 }
 
 
@@ -156,7 +158,6 @@ def program_changed(*readers):
     return {
         "kind": "program-changed",
         "corpus_citation_path": CITATION,
-        "quote": CHANGED,
         "readers": [{"path": path, "rule": rule} for path, rule in readers],
     }
 
@@ -165,12 +166,29 @@ PROGRAM_CHANGED = program_changed()
 READER_RULE = (READER, "is_eligible")
 
 
-def section(**changes):
+def day(claim="first-new-day", **choice):
+    return {"corpus_citation_path": CITATION, "printed_day_is": claim, **choice}
+
+
+def stored_row(path, stands, text, heading=None):
+    return {
+        "corpus_citation_path": path,
+        "heading": heading,
+        "stands": stands,
+        "text": text,
+    }
+
+
+def section(body=BODY, **changes):
     return {
         "rules": ["pregnant_limit", "pregnant_effective_limit"],
         "last_day": "2023-12-31",
-        "first_new_day": {"corpus_citation_path": CITATION, "quote": FIRST_DAY},
+        "day": day(),
         "new_state": {"kind": "amounts", "amounts": [dict(AMOUNT)]},
+        "stored_text": [
+            stored_row(CITATION, "day", body),
+            stored_row(NEXT, "after", NEXT_TEXT),
+        ],
         **changes,
     }
 
@@ -274,108 +292,244 @@ def test_the_answers_are_compared_day_by_day():
 # --- each refusal that the issue lists ---------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("quote", "reason"),
-    [
-        (
-            "This amendment takes effect on January 2, 2024.",
-            "does not state 2024-01-01",
-        ),
-        ("This amendment takes effect in 2024.", "does not state 2024-01-01"),
-        (
-            "Approved October 3, 2023. This takes effect on January 1, 2024.",
-            "also states 2023-10-03",
-        ),
-        ("in effect 1/1/2024 to 6/30/2024", "also states 2024-06-30"),
-        ("Effective January 2024 through June 2024.", "also states 2024-06-01"),
-        ("The March 2023 notice is effective January 2024.", "also states 2023-03-01"),
-        ("January 1, 2024", "holds nothing but the date"),
-        ("", "quote must be a text"),
-    ],
-)
-def test_the_quote_states_the_day_after_the_last_one(quote, reason):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert reason in refusal(first_new_day=first)
+BOTH = "In force from April 1, 2026 until March 31, 2027."
 
 
 @pytest.mark.parametrize(
-    "quote",
+    ("text", "claim", "last_day", "choice"),
     [
-        "Effective 1/1/2024",
-        "effective 2024-01-01",
-        "takes effect on the 1st day of January, 2024",
-        "effective Jan. 1, 2024",
-        "Effective January 2024",
-        "are effective in January 2024",
-        "for quarters beginning January 2024",
-        "for quarters beginning in January, 2024",
-        "for months beginning with January 2024",
-        "starting Jan. 2024",
-        "starting in\n  January 2024",
+        ("The limit applies through March 31, 2027.", "last-day", "2027-03-31", {}),
+        # "Until" can mean both days: the plan claims one, and a person confirms it.
+        ("The limit applies until March 31, 2027.", "last-day", "2027-03-31", {}),
+        ("The limit applies until March 31, 2027.", "first-new-day", "2027-03-30", {}),
+        ("Effective April 1, 2027", "first-new-day", "2027-03-31", {}),
+        ("It takes effect on 4/1/2027.", "first-new-day", "2027-03-31", {}),
+        ("Effective 2027-04-01", "first-new-day", "2027-03-31", {}),
+        ("Effective the 1st day of April, 2027", "first-new-day", "2027-03-31", {}),
+        (BOTH, "last-day", "2027-03-31", {"printed_day": "2027-03-31"}),
+        (BOTH, "first-new-day", "2026-03-31", {"printed_day": "2026-04-01"}),
+        # The same date twice is one date.
+        ("April 1, 2027 (4/1/2027) is the start.", "first-new-day", "2027-03-31", {}),
     ],
 )
-def test_other_printed_forms_of_the_day_count(quote):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert build(first_new_day=first)[0].files
+def test_the_last_day_follows_from_the_printed_day_and_the_claim(
+    text, claim, last_day, choice
+):
+    changes = {"day": day(claim, **choice), "body": f"{text}\n\n{NEW_AMOUNT}"}
+    migration, _ = build(last_day=last_day, **changes)
+    [ended, _] = migration.receipt["primaries"][0]["ended_rules"]
+    assert ended["effective_to"] == last_day
+    for wrong in range(-2, 3):
+        other = (date.fromisoformat(last_day) + timedelta(days=wrong)).isoformat()
+        if wrong:
+            assert f"last_day can't be {other}" in refusal(last_day=other, **changes)
 
 
 @pytest.mark.parametrize(
-    "quote",
+    ("text", "reason"),
     [
-        "January 2024",
-        "The new limits apply in January 2024",
-        "applies after January 2024",
-        "before January 2024",
-        "through January 2024",
-        "until January 2024",
-        "by January 2024",
-        "takes effect at the end of January 2024",
-        "takes effect on the fifteenth day of January, 2024",
-        "beginning on the fifteenth day of January, 2024",
-        "Form 12 (January 2024) replaces the table",
-        "Effective Date: January 2024",
-        "effective after January 2024",
-        "ineffective January 2024",
-        "non-effective January 2024",
-        "effective June 30, 2023 January 2024",
+        (BOTH, "prints 2026-04-01, 2027-03-31; printed_day must say which one counts"),
+        ("Effective January 2024", "prints no date with day, month and year"),
+        ("This amendment takes effect in 2024.", "prints no date with day"),
+        # The day has to be a whole number.
+        ("Section 12.1 January 2024 replaces it.", "prints no date with day"),
+        ("It pays $1 January 2024.", "prints no date with day"),
+        ("See docket 2024-01-01-77.", "prints no date with day"),
+        ("It takes effect on January 32, 2024.", "prints no date with day"),
     ],
 )
-def test_a_month_is_a_day_only_right_after_an_opening_word(quote):
-    first = {"corpus_citation_path": CITATION, "quote": quote}
-    assert "quote does not state 2024-01-01" in refusal(first_new_day=first)
+def test_a_row_without_one_full_date_is_refused(text, reason):
+    assert reason in refusal(body=f"{text}\n\n{NEW_AMOUNT}")
 
 
-def test_a_date_that_does_not_count_joins_no_words():
-    quote, day = "effective 4/1/2023 January 2024", date(2024, 1, 1)
-    reason = rule_end_date.quote_states_day(quote, day, jurisdiction="uk")
-    assert "does not state" in reason
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"printed_day": "2024-01-02"}, "does not print 2024-01-02"),
+        ({"printed_day": "January 1, 2024"}, "printed_day must be a calendar day"),
+        ({"printed_day_is": "until"}, "must be last-day or first-new-day"),
+        ({"printed_day_is": ["last-day"]}, "must be last-day or first-new-day"),
+        ({"corpus_citation_path": [CITATION]}, "must be the path of a row"),
+        # A plan has no words of its own.
+        ({"quote": FIRST_DAY}, "day must contain exactly"),
+    ],
+)
+def test_a_choice_and_a_claim_have_one_shape(changes, reason):
+    assert reason in refusal(day={**day(), **changes})
 
 
-def test_a_numeric_date_counts_only_where_the_month_comes_first():
-    day = date(2024, 1, 4)
-    assert (
-        rule_end_date.quote_states_day("from 1/4/2024", day, jurisdiction="us-ny")
-        is None
+def test_a_numeric_date_counts_twice_where_the_day_can_come_first():
+    read = stated_day.printed_days
+    assert read("from 1/4/2024", "us-ny") == {date(2024, 1, 4)}
+    assert read("from 1/4/2024", "uk") == {date(2024, 1, 4), date(2024, 4, 1)}
+    assert read("from 13/4/2024", "uk") == {date(2024, 4, 13)}
+
+
+def test_a_last_day_before_the_rule_starts_is_refused():
+    changes = {"body": f"Effective December 1, 2023\n{NEW_AMOUNT}"}
+    assert "starts on 2023-12-01, after the last day" in refusal(
+        last_day="2023-11-30", **changes
     )
-    assert rule_end_date.quote_states_day("from 1/4/2024", day, jurisdiction="uk")
 
 
-@pytest.mark.parametrize(
-    ("body", "found"),
-    [(BODY.replace("takes effect", "applies"), 0), (BODY + "\n" + FIRST_DAY, 2)],
-)
-def test_the_quote_stands_once_in_the_stored_text(body, found):
-    migration, _ = build()
-    assert (
-        rule_end_date.require_quotes_in_corpus(
-            migration, {CITATION: BODY.replace("takes effect", "takes\n  effect")}.get
+# --- the stored law ------------------------------------------------------------------
+
+
+def law(*rows):
+    """A law release: path, text, and the heading, parent and ordinal if any."""
+
+    found = [
+        SimpleNamespace(
+            row=SimpleNamespace(citation_path=path),
+            body=text or "",
+            **{
+                "heading": None,
+                "parent_citation_path": None,
+                "ordinal": None,
+                **dict(*more),
+            },
         )
-        is None
+        for path, text, *more in rows
+    ]
+    return lambda _citation: found
+
+
+RELEASE = law((CITATION, BODY), (NEXT, NEXT_TEXT))
+
+
+def around(release, path=CITATION, **changes):
+    """Which rows a person sees for a day that stands in this one."""
+
+    plan = section(day={**day(), "corpus_citation_path": path}, **changes)
+    found = rule_end_date.stored_text(plan, release)
+    return [(row["corpus_citation_path"], row["stands"]) for row in found]
+
+
+def test_the_plan_holds_the_whole_rows_of_the_release():
+    assert rule_end_date.stored_text(section(), RELEASE) == section()["stored_text"]
+    migration, _ = build()
+    assert rule_end_date.require_stored_text(migration, RELEASE) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda rows: rows[0].update(text=rows[0]["text"][:-1]),
+        lambda rows: rows[0].update(text=rows[0]["text"].replace("\n", " ")),
+        lambda rows: rows[0].update(heading="A heading"),
+        lambda rows: rows[1].update(text=None),
+        lambda rows: rows[1].update(text="Nobody pays."),
+        lambda rows: rows[1].update(stands="before"),
+        lambda rows: rows.pop(),
+        lambda rows: rows.append(stored_row("us/statute/26/3", "parent", "More.")),
+        lambda rows: rows.insert(1, stored_row("us/statute/26/3", "before", "More.")),
+    ],
+)
+def test_every_other_text_is_refused(change):
+    rows = section()["stored_text"]
+    change(rows)
+    migration, _ = build(stored_text=rows)
+    with pytest.raises(RetiredSourceMetadataError, match="not what the law release"):
+        rule_end_date.require_stored_text(migration, RELEASE)
+
+
+def test_the_rows_above_and_beside_the_day_are_always_there():
+    page = "us-xx/manual/limits"
+    release = law(
+        (page, None, {"heading": "Limits"}),
+        (f"{page}/1", "This increase does not apply to:"),
+        (f"{page}/2", f"(1) Benefits issued after January 1, 2024. {NEW_AMOUNT}"),
+        (f"{page}/3", "unless the State renews the old one."),
+        (f"{page}/4", "Another subject."),
+        (CITATION, BODY),
     )
-    for text in ({CITATION: body}, {}):
-        with pytest.raises(RetiredSourceMetadataError, match="exactly once") as error:
-            rule_end_date.require_quotes_in_corpus(migration, text.get)
-        assert f"stands {found if text else 0} times" in str(error.value)
+    assert around(release, f"{page}/2") == [
+        (f"{page}/2", "day"),
+        (page, "parent"),
+        (f"{page}/1", "before"),
+        (f"{page}/3", "after"),
+        # The new amount stands in a row of its own.
+        (CITATION, "new-state"),
+    ]
+    assert around(release, f"{page}/1")[1:3] == [
+        (page, "parent"),
+        (f"{page}/2", "after"),
+    ]
+    # The new state can stand in a row that is there already.
+    state = {**PROGRAM_CHANGED, "corpus_citation_path": f"{page}/3"}
+    assert around(release, f"{page}/2", new_state=state)[-1] == (f"{page}/3", "after")
+
+
+def test_two_orders_of_a_release_give_the_neighbours_of_both():
+    """A file that is sorted by name has page 10 before page 2."""
+
+    pages = [
+        (f"us-xx/manual/{number}", f"Page {number}.", {"ordinal": number})
+        for number in (1, 10, 11, 2, 3)
+    ]
+    found = around(law(*pages, (CITATION, BODY)), "us-xx/manual/2")
+    assert found[1:-1] == [
+        ("us-xx/manual/11", "before"),
+        ("us-xx/manual/1", "before"),
+        ("us-xx/manual/3", "after"),
+    ]
+    # The release can name another parent than the path does.
+    above = {"parent_citation_path": "us-xx/manual/3"}
+    moved = law(*pages[:-1], ("us-xx/manual/3", "Page 3."), (CITATION, BODY, above))
+    assert around(moved) == [(CITATION, "day"), ("us-xx/manual/3", "parent")]
+
+
+def test_a_row_is_named_whole():
+    below = f"{CITATION}/a"
+    held = law(
+        (CITATION, BODY), (below, FIRST_DAY.replace(" ", "\n")), (NEXT, NEXT_TEXT)
+    )
+    assert around(held) == [(CITATION, "day"), (NEXT, "after")]
+    for release, reason in (
+        (
+            law((CITATION, BODY), (below, "unless renewed")),
+            "hold text that this row lacks",
+        ),
+        (law((CITATION, " ")), "holds no row us/statute/26/1 with its own text"),
+        (law((NEXT, BODY)), "holds no row us/statute/26/1 with its own text"),
+    ):
+        with pytest.raises(RetiredSourceMetadataError, match=reason):
+            around(release)
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        ([], "must list the rows"),
+        ([stored_row(NEXT, "after", "x")], "must hold every row that the plan names"),
+        ([stored_row(CITATION, "parent", BODY)], "must hold every row"),
+        (
+            [stored_row(CITATION, "day", BODY), stored_row(NEXT, "day", "x")],
+            "must hold every row",
+        ),
+        (
+            [stored_row(CITATION, "day", BODY), stored_row(NEXT, "new-state", "x")],
+            "must hold every row",
+        ),
+        ([stored_row(CITATION, "day", BODY)] * 2, "names no row of its own"),
+        ([stored_row(CITATION, "beside", BODY)], "no known place"),
+        ([stored_row(CITATION, "day", " ")], "has no text of its own"),
+        ([stored_row(CITATION, "day", 3)], "must be text or null"),
+        ([{**stored_row(CITATION, "day", BODY), "cut": 1}], "must contain exactly"),
+        (
+            [stored_row(CITATION, "day", BODY + " " * 6000)],
+            f"has {len(BODY) + 6000} characters; the page shows 6000 at most, so name a "
+            "smaller row",
+        ),
+        (
+            [stored_row(CITATION, "day", BODY), stored_row(NEXT, "after", "x" * 6001)],
+            "has 6001 characters; the page shows 6000 at most, so a day beside this row "
+            "needs a new encoding",
+        ),
+    ],
+)
+def test_the_list_of_texts_has_one_shape(rows, reason):
+    assert reason in refusal(stored_text=rows)
 
 
 @pytest.mark.parametrize(
@@ -385,9 +539,8 @@ def test_the_quote_stands_once_in_the_stored_text(body, found):
         ({"kind": "amounts", "amounts": []}, "must name the new amount"),
         (
             {"kind": "program-changed", "statement": "The amounts are different now."},
-            "must contain exactly corpus_citation_path, kind, quote, readers",
+            "must contain exactly corpus_citation_path, kind, readers",
         ),
-        ({**PROGRAM_CHANGED, "quote": "from 2024 on"}, "how the program changed"),
         ({**PROGRAM_CHANGED, "readers": None}, "must be a list"),
         (
             {"kind": "amounts", "amounts": [{**AMOUNT, "rule": "aged_limit"}]},
@@ -402,14 +555,16 @@ def test_the_quote_stands_once_in_the_stored_text(body, found):
         ),
         (
             {"kind": "amounts", "amounts": [{**AMOUNT, "amount": "1.90"}]},
-            "does not state the amount 1.90",
+            "does not print 1.90",
+        ),
+        # A part of a printed number is no number: 18 in 185 percent.
+        (
+            {"kind": "amounts", "amounts": [{**AMOUNT, "amount": "18"}]},
+            "does not print 18",
         ),
         (
-            {
-                "kind": "amounts",
-                "amounts": [{**AMOUNT, "amount": "1.6", "quote": OLD_TABLE}],
-            },
-            "is its present amount 1.60",
+            {"kind": "amounts", "amounts": [{**AMOUNT, "amount": "1.6"}]},
+            "has the amount 1.6 already",
         ),
     ],
 )
@@ -426,32 +581,24 @@ TABLE_TEXT = TEXT.replace(
 )
 
 
-def new_table(quote=NEW_TABLE):
-    entry = {"rule": "pregnant_limit", "corpus_citation_path": CITATION, "quote": quote}
-    return {"kind": "tables", "tables": [entry]}
+def new_table(amount="1150"):
+    entry = {**AMOUNT, "amount": amount}
+    return {"kind": "amounts", "amounts": [entry]}
 
 
-def test_a_table_has_a_kind_of_its_own():
-    assert "is of the kind tables" in refusal(TABLE_TEXT)
-    migration, _ = build(TABLE_TEXT, new_state=new_table())
-    assert migration.receipt["primaries"][0]["cited_sources"] == [CITATION]
-    assert "is of the kind amounts" in refusal(new_state=new_table())
+TABLE = {"new_state": new_table(), "body": f"{FIRST_DAY}\n{NEW_TABLE}"}
 
 
-@pytest.mark.parametrize(
-    "quote", ["One person: $1,100.", "New table for 2024", "none", "1500 is 150,000%"]
-)
-def test_the_quote_of_a_table_prints_an_amount_that_the_old_one_lacks(quote):
-    assert "prints no amount" in refusal(TABLE_TEXT, new_state=new_table(quote))
-
-
-def test_an_amount_that_looks_like_a_year_counts_with_a_currency():
-    quote = "One person: $2,024. Two persons: $1950."
-    assert build(TABLE_TEXT, new_state=new_table(quote))[0].files
+def test_the_new_amount_of_a_table_is_one_that_the_old_one_lacks():
+    assert build(TABLE_TEXT, **TABLE)[0].files
+    for amount in ("1100", "1500"):
+        changes = {**TABLE, "new_state": new_table(amount)}
+        changes["body"] += " A child: $1,100."
+        assert f"has the amount {amount} already" in refusal(TABLE_TEXT, **changes)
 
 
 def test_a_changed_table_keeps_the_refusal_for_readers_in_other_files():
-    text = refusal(TABLE_TEXT, files={READER: READER_TEXT}, new_state=new_table())
+    text = refusal(TABLE_TEXT, files={READER: READER_TEXT}, **TABLE)
     assert f"{READER} (is_eligible)" in text
 
 
@@ -496,24 +643,6 @@ def test_a_changed_program_names_exactly_the_readers_that_lose_their_answer():
     assert "names a rule twice" in refusal(
         files=files, new_state=program_changed(READER_RULE, READER_RULE)
     )
-
-
-def test_the_corpus_must_hold_the_quote_of_a_changed_program():
-    migration, _ = build(new_state=PROGRAM_CHANGED)
-    rule_end_date.require_quotes_in_corpus(migration, {CITATION: BODY}.get)
-    with pytest.raises(RetiredSourceMetadataError, match="stands 0 times"):
-        rule_end_date.require_quotes_in_corpus(
-            migration, {CITATION: BODY.replace("replaced", "kept")}.get
-        )
-
-
-def test_the_corpus_must_hold_the_quote_of_a_table():
-    migration, _ = build(TABLE_TEXT, new_state=new_table())
-    rule_end_date.require_quotes_in_corpus(
-        migration, {CITATION: f"{BODY} {NEW_TABLE}"}.get
-    )
-    with pytest.raises(RetiredSourceMetadataError, match="stands 0 times"):
-        rule_end_date.require_quotes_in_corpus(migration, {CITATION: BODY}.get)
 
 
 SECOND = "us/policies/example/benefit.yaml"
@@ -1069,7 +1198,9 @@ def make_checkout(
     git(repo, "config", "user.name", "End date test")
     git(repo, "config", "user.email", "end-date@example.com")
     corpus = tmp_path / "axiom-corpus"
-    release = _bind_test_corpus_release(repo, corpus, body=body)
+    for path, text in ((CITATION, body), (NEXT, NEXT_TEXT)):
+        release = _write_active_corpus_row(corpus, path, text)
+    _write_test_rulespec_toolchain(repo, release_content_sha256=release.content_sha256)
     (repo / MODULE).parent.mkdir(parents=True)
     (repo / MODULE).write_text(TEXT)
     (repo / COMPANION).write_text(CASES)
@@ -1144,7 +1275,11 @@ def make_checkout(
         base=base,
         signer=signer,
         args=SimpleNamespace(
-            policy_repo_path=repo, corpus_path=corpus, plan=plan, dry_run=False
+            policy_repo_path=repo,
+            corpus_path=corpus,
+            plan=plan,
+            dry_run=False,
+            add_stored_text=False,
         ),
     )
 
@@ -1327,7 +1462,7 @@ def test_the_guard_refuses_every_other_difference_even_when_it_is_signed(
 def test_the_guard_refuses_a_signed_receipt_without_its_corpus_rows(
     tmp_path, monkeypatch, capsys
 ):
-    """The rows are the only trace of the quotes that a replay can see."""
+    """The rows are the only trace of the law release that a replay can see."""
 
     checkout = make_checkout(tmp_path, monkeypatch)
     report = sign(checkout, capsys)
@@ -1401,19 +1536,44 @@ def test_a_replay_refuses_a_plan_that_no_longer_fits_the_receipt():
             )
 
 
-def test_the_command_refuses_a_quote_that_the_corpus_does_not_hold(
-    tmp_path, monkeypatch
+def test_the_command_writes_the_stored_text_into_the_plan(
+    tmp_path, monkeypatch, capsys
 ):
-    checkout = make_checkout(tmp_path, monkeypatch, body=BODY.replace("185", "195"))
-    command_refuses(checkout, "stands 0 times in the stored text")
+    checkout = make_checkout(tmp_path, monkeypatch, body=BODY.replace("185", "186"))
+    command_refuses(checkout, "not what the law release holds.*: us/statute/26/1$")
+    plan = json.loads(checkout.args.plan.read_text())
+    del plan["end_date"]["stored_text"]
+    checkout.args.plan.write_text(json.dumps(plan))
+    command_refuses(checkout, "must contain exactly")
+
+    checkout.args.add_stored_text = True
+    before = repository_bytes(checkout.repo)
+    cli.cmd_migrate_rule_end_date(checkout.args)
+    assert repository_bytes(checkout.repo) == before
+    [row, after] = json.loads(checkout.args.plan.read_text())["end_date"]["stored_text"]
+    assert row["text"] == BODY.replace("185", "186")
+    assert after == stored_row(NEXT, "after", NEXT_TEXT)
+    checkout.args.add_stored_text = False
+    # The new text prints another amount than the plan names.
+    command_refuses(checkout, "does not print 1.85")
+    plan = checkout.args.plan
+    plan.write_text(plan.read_text().replace('"1.85"', '"1.86"'))
+    assert prepare(checkout, capsys)["receipt_path"]
 
 
-def test_the_command_refuses_a_source_that_the_release_does_not_hold(
+def test_the_command_refuses_a_row_that_the_release_does_not_hold(
     tmp_path, monkeypatch
 ):
-    first = {"corpus_citation_path": "us/statute/26/99", "quote": FIRST_DAY}
-    checkout = make_checkout(tmp_path, monkeypatch, first_new_day=first)
-    command_refuses(checkout, "us/statute/26/99")
+    path = "us/statute/26/99"
+    rows = [stored_row(path, "day", BODY)]
+    state = {**PROGRAM_CHANGED, "corpus_citation_path": path}
+    source = {**day(), "corpus_citation_path": path}
+    checkout = make_checkout(
+        tmp_path, monkeypatch, day=source, new_state=state, stored_text=rows
+    )
+    command_refuses(checkout, path)
+    checkout.args.add_stored_text = True
+    command_refuses(checkout, f"holds no row {path}")
 
 
 def test_the_command_refuses_another_validator_finding(tmp_path, monkeypatch):
@@ -1541,16 +1701,8 @@ def test_the_command_and_the_guard_read_programs_and_every_rule_file(
     )
 
 
-def test_each_command_takes_its_own_plan_and_the_signing_run_takes_no_end_date(
-    tmp_path, monkeypatch
-):
+def test_the_command_takes_only_an_end_date_plan(tmp_path, monkeypatch):
     checkout = make_checkout(tmp_path, monkeypatch)
-    plan = checkout.args.plan.read_text()
-    assert (
-        signing_run.resolve_request(plan, base_ref=checkout.base, environment={})
-        is None
-    )
-
     checkout.args.plan.write_text(
         json.dumps(
             {
