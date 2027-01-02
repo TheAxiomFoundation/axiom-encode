@@ -1,0 +1,1 @@
+Keep the stated amount of an imported result while `complete-source-unit:tests/boundary-unexercised` changes another fact of the case, such as the full month's allotment beside "less than $10" in 7 CFR 273.10(a)(1)(iii)(C). One rule of the file has to be exactly the import, every case has to state its value, and the changed fact's name may stand in no file behind the import.

@@ -209,6 +209,12 @@ from .printed_formula_lines import worded_formula
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
+from .stated_amounts import (
+    FindImport,
+    StatedAmounts,
+    import_finder_scope,
+    stated_amounts,
+)
 from .us_code_source_labels import read_unit_source_label
 from .week_counts import missing_week_count_note, read_week_counts_as_printed
 
@@ -11030,6 +11036,7 @@ def analyze_complete_source_unit(
     unit_heading: str | None = None,
     sibling_headings: SiblingHeadings = None,
     reviewed_duty_rows: UnitDutyRows | None = None,
+    find_import: FindImport | None = None,
 ) -> CompleteSourceUnitAnalysis:
     """Analyze one artifact against its authoritative, resolver-owned body.
 
@@ -11056,6 +11063,9 @@ def analyze_complete_source_unit(
     ``reviewed_duty_rows`` are the reviewed duty rows of this unit text
     (`reviewed_unit_rows.load_unit_duty_rows`). Without them no deferral is
     accepted as an agency or staff duty.
+
+    ``find_import`` finds the files behind an import. The check on printed limits
+    reads them for the stated amount of an import (`harness/stated_amounts.py`).
     """
 
     with _unit_reading_scopes(corpus_citation_path, authoritative_source_text):
@@ -11093,7 +11103,10 @@ def analyze_complete_source_unit(
             extract_grounding = (
                 extract_numeric_grounding_occurrences or extract_numeric_occurrences
             )
-            with imported_judgment_scope(payload, imported_export_bindings):
+            with (
+                imported_judgment_scope(payload, imported_export_bindings),
+                import_finder_scope(find_import),
+            ):
                 read = functools.partial(
                     _analyze_rulespec_payload,
                     payload,
@@ -34873,6 +34886,9 @@ def _companion_test_issues(
         for name, rule_cases in row_asserted_by_rule.items()
     }
     missing_boundaries: list[tuple[SourceStructureBranch, NumericOccurrenceLike]] = []
+    amounts_of_imports = functools.cache(
+        lambda: stated_amounts(module_payload, test_cases or ())
+    )
     first_missing_boundary = None
     direct_boundary_inputs: dict[int, tuple[str, ...]] = {}
     for branch, boundary in (
@@ -34891,7 +34907,8 @@ def _companion_test_issues(
             source_text[max(0, branch.start - 256) : branch.start],
             corpus_citation_path,
         )
-        if _branch_boundary_test_witnesses(
+        boundary_witnesses = functools.partial(
+            _branch_boundary_test_witnesses,
             branch,
             boundary,
             place_context=place_context,
@@ -34907,6 +34924,13 @@ def _companion_test_issues(
             source_interval_and_polarity=conjoined_sources.get(
                 (id(branch), boundary.start, boundary.end)
             ),
+        )
+        if boundary_witnesses() or (
+            (stated := amounts_of_imports())
+            and boundary_witnesses(
+                stated=stated,
+                imported_input_reads=stated.reads(imported_input_reads),
+            )
         ):
             continue
         if execution_evidence is not None and partnership_content is not None:
@@ -43596,6 +43620,7 @@ def _case_dependency_environment(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     imported_input_reads: _ImportedInputReads | None = None,
     changed_input_names: set[str] | None = None,
+    held_amounts: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate an acyclic reached subset of local principal outputs.
 
@@ -43605,6 +43630,8 @@ def _case_dependency_environment(
     changed input. The replay keeps one only while every name the rule's formula
     reads, reached or not, has the same value. An unresolved import also needs
     provider evidence that it cannot read the changed input.
+    ``held_amounts`` are the stated amounts of imports that the changed input leaves
+    as they are (`harness/stated_amounts.py`).
     """
 
     constants = _formula_environment_for_case(formula_environment, case)
@@ -43627,7 +43654,12 @@ def _case_dependency_environment(
             return {}
         environment[name] = value
 
-    resolved: dict[str, Any] = {}
+    resolved: dict[str, Any] = {
+        name: value
+        for name, value in (held_amounts or {}).items()
+        if name in candidates and name not in environment
+    }
+    environment.update(resolved)
     # Resolve Judgment bridges before admitting legacy Judgment assertions, so
     # a fallback cannot supply a resolved local read for another bridge.
     settle_legacy_judgments = bridged_judgments is None
@@ -46491,6 +46523,7 @@ def _branch_boundary_test_witnesses(
     | None = None,
     extract_numeric_occurrences: NumericOccurrenceExtractor | None = None,
     source_interval_and_polarity: tuple[_NumericInterval, int] | None = None,
+    stated: StatedAmounts | None = None,
 ) -> set[tuple[str, str]]:
     witnesses: set[tuple[str, str]] = set()
     if source_interval_and_polarity is not None:
@@ -46523,6 +46556,8 @@ def _branch_boundary_test_witnesses(
             witness = (rule_name, f"case:{id(case)}")
             if witness in witnesses:
                 continue
+            # Beside a kept result the matched comparison itself has to decide.
+            result_is_kept = bool(held_judgments or stated)
             execution = _case_formula_execution(
                 rule,
                 case,
@@ -46595,6 +46630,7 @@ def _branch_boundary_test_witnesses(
                         source_boolean_polarity=replay_polarity,
                         root_rule=rule,
                         root_execution=execution,
+                        stated=stated,
                     )
                     return _formula_execution_binds_boundary(
                         bound_execution,
@@ -46617,9 +46653,9 @@ def _branch_boundary_test_witnesses(
                                 matched_comparison=comparison
                             )
                         )
-                        if held_judgments
+                        if result_is_kept
                         else None,
-                    ) and (bool(held_judgments) or replay_changes_effect())
+                    ) and (result_is_kept or replay_changes_effect())
 
                 if selector_names and any(
                     numeric_value_is_grounded(value, (boundary,))
@@ -48088,6 +48124,7 @@ def _boundary_case_changes_formula_effect(
     held_judgments: Mapping[str, _BridgedJudgment] | None = None,
     dependency_environment: dict[str, Any] | None = None,
     matched_comparison: ast.Compare | None = None,
+    stated: StatedAmounts | None = None,
 ) -> bool:
     inputs = case.get("input")
     if not isinstance(inputs, dict):
@@ -48135,6 +48172,7 @@ def _boundary_case_changes_formula_effect(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=set(),
+            stated=stated,
         )
         if comparison_value is None:
             return False
@@ -48172,6 +48210,11 @@ def _boundary_case_changes_formula_effect(
                 held_judgments=held_judgments,
                 imported_input_reads=imported_input_reads,
                 changed_input_names=changed_input_names,
+                held_amounts=stated.kept(
+                    changed_input_names, dependency_environment or {}
+                )
+                if stated
+                else None,
             )
             candidate_selector_values = tuple(
                 value
@@ -48257,6 +48300,7 @@ def _boundary_case_changes_formula_effect(
                         held_judgments=held_judgments,
                         imported_input_reads=imported_input_reads,
                         changed_input_names=changed_input_names,
+                        stated=stated,
                     )
                     if (
                         candidate_comparison_value is None
@@ -48282,6 +48326,7 @@ def _causal_boundary_comparison_value(
     held_judgments: Mapping[str, _BridgedJudgment] | None,
     imported_input_reads: _ImportedInputReads | None,
     changed_input_names: set[str],
+    stated: StatedAmounts | None = None,
 ) -> bool | None:
     """Isolate the matched comparison from other reads of the boundary input."""
 
@@ -48332,6 +48377,9 @@ def _causal_boundary_comparison_value(
             held_judgments=held_judgments,
             imported_input_reads=imported_input_reads,
             changed_input_names=changed_input_names,
+            held_amounts=stated.kept(changed_input_names, dependency_environment)
+            if stated
+            else None,
         )
         replay = _case_formula_execution(
             root_rule,

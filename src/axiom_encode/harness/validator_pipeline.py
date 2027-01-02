@@ -41160,6 +41160,9 @@ class ValidatorPipeline:
             artifact_numeric_bindings=artifact_numeric_bindings,
             imported_symbol_contents=imported_symbol_contents,
             imported_export_bindings=imported_export_bindings,
+            find_import=functools.partial(
+                ValidatorPipeline._complete_source_unit_import_file, self, rules_file
+            ),
             imported_proof_source_context=self._complete_source_import_proof_context(
                 imported_export_bindings, proof_source_texts
             ),
@@ -41479,6 +41482,26 @@ class ValidatorPipeline:
             except (OSError, ValueError, UnsafeRulespecContextPath):
                 continue
         return tuple(bindings)
+
+    def _complete_source_unit_import_file(
+        self, rules_file: Path | None, item: str, importer: str | None
+    ) -> tuple[str, str] | None:
+        """Find an import of a file behind the unit as the unit's own imports are."""
+        if rules_file is None:
+            return None
+        try:
+            found = _resolve_rulespec_import_file_static(
+                item,
+                rules_file=Path(importer) if importer else rules_file,
+                policy_repo_path=self._validation_source_root(rules_file),
+                rulespec_dependency_roots=self.rulespec_dependency_roots,
+            )
+            if found is None:
+                return None
+            found = found.resolve()
+            return str(found), found.read_bytes().decode("utf-8")
+        except (OSError, ValueError, UnsafeRulespecContextPath):
+            return None
 
     def _complete_source_import_proof_context(
         self,
