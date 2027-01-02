@@ -1,3 +1,7 @@
+## 0.2.2596
+
+- Compare the other blocks of a signed block's manual page when the corpus pin moves (#3549)
+
 ## 0.2.2595
 
 - Name the new paragraphs that replace an old file (#3544)
