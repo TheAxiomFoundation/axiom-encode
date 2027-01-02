@@ -312,8 +312,9 @@ class SourceStructureBranch:
     clause_rules: frozenset[str] = dataclass_field(
         default=frozenset(), compare=False, repr=False
     )
-    # Start and end of the whole clause, if its entry divides it and this is one part.
-    divided_clause: tuple[int, int] | None = dataclass_field(
+    # Where each part of the whole clause begins, and the clause's end, if its entry
+    # divides it and this is one part, or a rounding or condition in one.
+    divided_clause: tuple[int, ...] | None = dataclass_field(
         default=None, compare=False, repr=False
     )
 
@@ -35985,6 +35986,7 @@ def _companion_test_issues(
         active_branches=active_branches,
         deferred_paths=deferred_paths,
         corpus_citation_path=corpus_citation_path,
+        formula_branches=formula_branches,
     )
     missing_rounding_formula: list[tuple[SourceStructureBranch, str]] = []
     rounding_witnesses: dict[
@@ -35999,7 +36001,13 @@ def _companion_test_issues(
         )
         rule_names = {
             name
-            for name in _rules_covering_branch(branch, principal_rule_paths)
+            for name in clause_readings.rules_of(
+                branch,
+                _rules_covering_branch(branch, principal_rule_paths),
+                principal_rules,
+                corpus_citation_path,
+                source_text,
+            )
             if _rule_implements_rounding(principal_rules[name], direction)
             or any(
                 _rule_implements_rounding(
@@ -49733,6 +49741,7 @@ def _source_exception_branches(
         tuple[int, int, str],
         list[re.Match[str]],
     ] = {}
+    divided: dict[tuple[int, int, str], tuple[int, ...] | None] = {}
     with _condition_cue_scope(corpus_citation_path):
         condition_cues = _source_exception_or_applicability_matches(
             source_text, raw_source_text=raw_source_text, branch_openers=True
@@ -49766,6 +49775,8 @@ def _source_exception_branches(
             ),
             (match.start(), match.end(), match.group(0)),
         )
+        clause, cuts = clause_readings.part_of(clause, match.start(), formula_branches)
+        divided[clause] = cuts
         matches_by_clause.setdefault(clause, []).append(match)
 
     # A clause with another condition word is one branch per such word, as before
@@ -49831,11 +49842,8 @@ def _source_exception_branches(
                 _EXCEPTION_LANGUAGE.search(branch_text) is None
                 and _source_has_arithmetic_comparison_condition(branch_text)
                 and any(
-                    (
-                        formula_branch.divided_clause
-                        or (formula_branch.start, formula_branch.end)
-                    )
-                    == (branch_start, branch_end)
+                    formula_branch.start == branch_start
+                    and formula_branch.end == branch_end
                     for formula_branch in formula_branches
                 )
             ):
@@ -49851,6 +49859,7 @@ def _source_exception_branches(
                     branch_start,
                     branch_end,
                     display_path=owner.display_path,
+                    divided_clause=divided[clause_start, clause_end, clause_text],
                 )
             )
     return tuple(
@@ -52050,6 +52059,7 @@ def _source_rounding_obligations(
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
     corpus_citation_path: str = "",
+    formula_branches: Sequence[SourceStructureBranch] = (),
 ) -> tuple[tuple[SourceStructureBranch, str], ...]:
     obligations: list[tuple[SourceStructureBranch, str]] = []
     source_clauses = tuple(
@@ -52077,13 +52087,16 @@ def _source_rounding_obligations(
             0,
             len(source_text),
         )
-        clause_start, clause_end, clause_text = next(
+        clause = next(
             (
                 (start, end, text)
                 for start, end, text in source_clauses
                 if start <= match.start() and match.end() <= end
             ),
             (match.start(), match.end(), match.group(0)),
+        )
+        (clause_start, clause_end, clause_text), cuts = clause_readings.part_of(
+            clause, match.start(), formula_branches
         )
         matched_language = match.group(0)
         nearest_lower_suffix = re.match(
@@ -52106,6 +52119,7 @@ def _source_rounding_obligations(
             clause_start,
             clause_end,
             display_path=owner.display_path,
+            divided_clause=cuts,
         )
         obligations.append((obligation_branch, direction))
     return tuple(obligations)
@@ -52130,10 +52144,6 @@ def _rounding_source_formula_branches(
                 key=lambda branch: branch.end - branch.start,
             ),
         )
-    if parts := clause_readings.parts_stating(
-        rounding_branch, formula_branches, _ROUNDING_LANGUAGE
-    ):
-        return parts
     if not _rounding_text_refers_to_result(rounding_branch.text):
         return ()
     preceding = tuple(
@@ -54467,6 +54477,14 @@ def _exception_witnesses_for_branch(
                     numbers,
                 )
             }
+    shown = clause_readings.rules_of(
+        branch, principal_rules, principal_rules, corpus_citation_path, source_text
+    )
+    toggled_exception_selectors = {
+        witness
+        for witness in toggled_exception_selectors
+        if branch.divided_clause is None or witness.rule_name in shown
+    }
     # Pairs proven only by the module's reads bind through the clause-owned
     # comparison route below, never through the name or cue routes.
     candidate_selectors = toggled_exception_selectors

@@ -1,7 +1,9 @@
 """Reviewed readings of whole source clauses."""
 
 import hashlib
+import itertools
 import json
+import math
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -2204,22 +2206,153 @@ def test_rounding_belongs_to_the_part_that_states_it(monkeypatch, how, call):
 def test_rounding_names_its_part():
     first = "The fee is the income multiplied by the rate\n"
     second = "The levy is the income multiplied by the share, rounded down."
-    whole = (0, len(first + second))
+    text = first + second
+    cuts = (0, len(first), len(text))
     parts = [
-        sc.SourceStructureBranch(
-            (), "formula-clause", "", t, a, b, divided_clause=whole
-        )
-        for t, a, b in ((first, 0, len(first)), (second, len(first), whole[1]))
+        sc.SourceStructureBranch((), "formula-clause", "", t, a, b, divided_clause=cuts)
+        for t, a, b in ((first, *cuts[:2]), (second, *cuts[1:]))
     ]
-    rounding = sc.SourceStructureBranch(
-        (), "rounding-clause", "", first + second, *whole
-    )
 
     def bound(formulas):
-        return sc._rounding_source_formula_branches(rounding, formula_branches=formulas)
+        [(rounding, direction)] = sc._source_rounding_obligations(
+            text,
+            branches=(),
+            active_branches=(),
+            deferred_paths=set(),
+            formula_branches=formulas,
+        )
+        assert direction == "downward"
+        return rounding.text, sc._rounding_source_formula_branches(
+            rounding, formula_branches=formulas
+        )
 
-    assert bound(parts) == (parts[1],)
-    assert bound(parts[:1]) == ()
+    assert bound(parts) == (second, (parts[1],))
+    assert bound(parts[:1]) == (second, ())
+    assert bound(()) == (text, ())
+
+
+def whole_file(text, formulas, cases, cite=CITE, quotes=None):
+    """The findings on a file with one rule for each formula, each with its quote."""
+    quotes = quotes or {}
+    content = yaml.safe_dump(
+        dict(
+            format="rulespec/v1",
+            module=dict(source_verification=dict(corpus_citation_path=cite)),
+            rules=[
+                rule(name, formula, *filter(None, [quotes.get(name, quote)]), cite=cite)
+                for name, (formula, quote) in formulas.items()
+            ],
+        )
+    )
+    prefix = sc._rulespec_target_base(cite) + "#"
+    cases = [
+        dict(
+            name=f"case {n}",
+            period="2026",
+            input={prefix + "input." + k: v for k, v in inputs.items()},
+            output={prefix + k: v for k, v in outputs.items()},
+        )
+        for n, (inputs, outputs) in enumerate(cases)
+    ]
+    return sc.partition_by_enforcement(analyze(cite, text, content, cases).issues)[0]
+
+
+@pytest.mark.parametrize("cite", [CITE, CREDIT])
+@pytest.mark.parametrize("way,call", [("up", math.ceil), ("down", math.floor)])
+def test_each_part_needs_its_own_rounding(monkeypatch, cite, way, call):
+    grant = f"The grant is calculated as the pay minus the cost, rounded {way} to the nearest dollar"
+    bonus = f"The bonus is calculated by multiplying the pay by the weeks, rounded {way} to the nearest dollar."
+    text = grant + "\n" + bonus
+    row = entry(
+        text,
+        part(operations=[(text.index("minus"), "minus", "subtract")]),
+        part(
+            len(grant) + 1,
+            operations=[(text.index("multiplying"), "multiplying", "multiply")],
+        ),
+        cite=cite,
+    )
+    install(monkeypatch, row)
+    name = call.__name__
+
+    def roundings(rounds_grant, rounds_bonus):
+        formulas = {
+            "grant": (f"{name}(c - d)" if rounds_grant else "c - d", grant),
+            "bonus": (f"{name}(c * e)" if rounds_bonus else "c * e", bonus),
+        }
+        cases = [
+            (
+                dict(c=c, d=d, e=e),
+                dict(
+                    grant=call(c - d) if rounds_grant else c - d,
+                    bonus=call(c * e) if rounds_bonus else c * e,
+                ),
+            )
+            for c, d, e in ((10.5, 6.25, 1.5), (21.5, 2.25, 2.5))
+        ]
+        issues = whole_file(text, formulas, cases, cite)
+        assert not formula_issues([i for i in issues if "rounding" not in i.check]), (
+            issues
+        )
+        return [i for i in issues if "rounding" in i.check]
+
+    assert not roundings(True, True)
+    for some in ((True, False), (False, True), (False, False)):
+        assert roundings(*some), some
+
+
+def test_each_direction_in_a_part_needs_its_own_rounding(monkeypatch):
+    second = (
+        "The bonus is calculated by adding the cost to the pay, rounded up to the"
+        " nearest dollar in the first week and rounded down to the nearest dollar in"
+        " each later week."
+    )
+    row = divided(second, ("adding", "add"))
+    install(monkeypatch, row)
+
+    def roundings(formula, *bonus):
+        cases = [
+            (dict(c=10.5, d=6.25, first=first), dict(bonus=value))
+            for first, value in zip((True, False), bonus)
+        ]
+        issues = whole_file(row["text"], {"bonus": (formula, second)}, cases, CREDIT)
+        return [i for i in issues if "rounding" in i.check]
+
+    assert not roundings("if first: ceil(c + d) else: floor(c + d)", 17, 16)
+    assert roundings("ceil(c + d)", 17, 17)
+    assert roundings("floor(c + d)", 16, 16)
+
+
+def test_a_rule_that_quotes_a_part_shows_its_rounding(monkeypatch):
+    grant = "The grant is calculated using the formula in section MD 3, rounded up to the nearest dollar"
+    bonus = "The bonus is calculated as the pay minus the cost, rounded up to the nearest dollar."
+    text = grant + "\n" + bonus
+    row = entry(
+        text,
+        part(
+            operations=[(text.index("rounded up"), "rounded up", "by_review")],
+            numbers=[(text.index("3"), "3", "reference")],
+        ),
+        part(len(grant) + 1, operations=[(text.index("minus"), "minus", "subtract")]),
+        extra=['Is the grant "rounded up" to whole dollars?'],
+    )
+    install(monkeypatch, row)
+    inputs = dict(c=10.5, d=6.25, formula_amount=3.5)
+
+    def roundings(formula, value, **quotes):
+        formulas = {
+            "grant": (formula, grant),
+            "bonus": ("ceil(c - d)", bonus),
+            "tally": ("ceil(c * 0.25)", bonus),
+        }
+        outputs = dict(grant=value, bonus=5, tally=3)
+        issues = whole_file(text, formulas, [(inputs, outputs)], quotes=quotes)
+        return [i for i in issues if "rounding" in i.check]
+
+    assert not roundings("ceil(formula_amount)", 4)
+    for quote in ("rounded up to the nearest dollar", None):
+        assert not roundings("ceil(formula_amount)", 4, grant=quote)
+    assert roundings("formula_amount", 3.5)
 
 
 def test_a_rounding_is_a_calculation(monkeypatch):
@@ -2272,6 +2405,102 @@ def test_a_condition_in_a_part_is_asked_as_in_the_whole_clause(monkeypatch):
     after = {i.check for i in levy(row, rules, outputs, c=600)}
     assert after <= before
     assert not any("formula" in check for check in after)
+
+
+CHARGED = (
+    "When the balance exceeds the limit, the charge is determined using the formula in"
+    " section MD 3"
+)
+WAIVED = (
+    "When the debt exceeds the cap, the waiver is determined using the formula in"
+    " section MD 4"
+)
+BONUS = "The bonus is calculated as the pay increased by the grant"
+CONDITIONAL = "When the pay exceeds the grant, the bonus is calculated as the pay increased by the grant"
+OVER_LIMIT = "if balance_exceeds_limit: base else: 0"
+OVER_CAP = "if debt_exceeds_cap: base else: 0"
+
+
+@pytest.mark.parametrize(
+    "parts,bonus",
+    [
+        ((CHARGED, BONUS), "c + d"),
+        ((CONDITIONAL, CHARGED), "if c > d: c + d else: 0"),
+        ((CHARGED, WAIVED, BONUS), "c + d"),
+        ((BONUS, WAIVED, CHARGED), "c + d"),
+    ],
+)
+def test_a_condition_outside_a_calculation_needs_its_own_cases(
+    monkeypatch, parts, bonus
+):
+    text = "\n".join(parts) + "."
+    at, readings = 0, []
+    for words in parts:
+        listed = [(text.find("increased", at), "increased", "add")]
+        readings.append(part(at, operations=() if "section" in words else listed))
+        at += len(words) + 1
+    install(monkeypatch, entry(text, *readings))
+
+    def pairs(charge, waiver):
+        formulas = dict(
+            bonus=(bonus, next(words for words in parts if "bonus" in words))
+        )
+        if CHARGED in parts and charge:
+            formulas["charge"] = (charge, CHARGED)
+        if WAIVED in parts and waiver:
+            formulas["waiver"] = (waiver, WAIVED)
+        cases = []
+        for limit, cap, c in itertools.product((True, False), (True, False), (90, 40)):
+            inputs = dict(
+                balance_exceeds_limit=limit, debt_exceeds_cap=cap, base=30, c=c, d=50
+            )
+            outputs = dict(
+                bonus=0 if "if" in bonus and c <= 50 else c + 50,
+                charge=30 if limit or charge == "base" else 0,
+                waiver=30 if cap or waiver == "base" else 0,
+            )
+            cases.append((inputs, {k: outputs[k] for k in formulas}))
+        issues = whole_file(text, formulas, cases)
+        assert not formula_issues(issues), issues
+        return [i for i in issues if i.check.endswith("exception-pair-missing")]
+
+    assert not pairs(OVER_LIMIT, OVER_CAP)
+    for charge in ("base", None):
+        [issue] = pairs(charge, OVER_CAP)
+        assert "the charge is determined" in issue and "the bonus" not in issue
+    if WAIVED in parts:
+        assert pairs(OVER_LIMIT, "base")
+
+
+@pytest.mark.parametrize("field", ["effective_from", "effective_to", "unit"])
+def test_only_the_quote_for_the_formula_shows_what_is_calculated(monkeypatch, field):
+    start = "The grant starts on July 1."
+    text = REFERRAL + " " + start
+    install(monkeypatch, entry(text, clause=REFERRAL))
+    made_up = rule("amount", "c + d", REFERRAL, start)
+    made_up["metadata"]["proof"]["atoms"][1]["path"] = f"versions[0].{field}"
+    issues = findings(text, [made_up], dict(c=10, d=6), dict(amount=16))
+    assert any("quote confined" in issue for issue in issues), issues
+    for atom in made_up["metadata"]["proof"]["atoms"]:
+        atom["path"] = "versions"
+    made_up["metadata"]["proof"]["atoms"].pop()
+    issues = findings(text, [made_up], dict(c=10, d=6), dict(amount=16))
+    assert any("quote confined" in issue for issue in issues), issues
+
+
+def test_questions_about_the_words_of_the_law(monkeypatch):
+    pointing = entry(REFERRAL, part(targets=["us/statute/26/63"]))
+    described = entry(REFERRAL)
+    calculated = entry(AMOUNT, reduced(AMOUNT))
+    asked = (cr._STATES_NONE, cr._NO_CALCULATION, cr._POINTS_TO)
+    assert [q in cr.questions(pointing) for q in asked] == [True, True, True]
+    assert [q in cr.questions(described) for q in asked] == [True, True, False]
+    assert not any(q in cr.questions(calculated) for q in asked)
+    install(monkeypatch, pointing)
+    for question in asked:
+        left = [q for q in pointing["reviewer_must_verify"] if q != question]
+        with pytest.raises(ValueError):
+            install(monkeypatch, pointing | dict(reviewer_must_verify=left))
 
 
 STATUS = "us/statute/26/63"
@@ -2500,15 +2729,39 @@ LAW_FILES = {
                 numbers=[("income\n", "2", "label"), ("(", "1", "reference")],
                 extra=['Does "total of" take in each amount of subsection (1)?'],
             ),
-            law_entry(TAX + "mb-11", 953, 1099),
+            law_entry(
+                TAX + "mb-11",
+                953,
+                1099,
+                [("total of", "by_review")],
+                numbers=[("formula ", "3", "label")],
+                extra=['Does "total of" take in each amount of subsection (1)?'],
+            ),
         ],
         {
+            "amounts": (
+                "passive + royalty + rent + beneficiary + attributed + listed",
+                [(953, 1099)],
+            ),
             "included": (
                 "if amounts > 500: (amounts - 500) / caregivers else: 0",
                 [(627, 952)],
-            )
+            ),
         },
-        [(dict(amounts=900, caregivers=2), dict(included=200))],
+        [
+            (
+                dict(
+                    passive=300,
+                    royalty=100,
+                    rent=200,
+                    beneficiary=50,
+                    attributed=150,
+                    listed=100,
+                    caregivers=2,
+                ),
+                dict(amounts=900, included=200),
+            )
+        ],
     ),
     TAX + "mc-1": (
         [
@@ -2531,6 +2784,7 @@ LAW_FILES = {
                         ("MG", "1"),
                     )
                 ],
+                extra=["Does the total take in all five credits, (a) to (e)?"],
             ),
             law_entry(TAX + "mc-1", 974, 1334),
         ],

@@ -1,12 +1,17 @@
 """Reviewed readings of one physical clause of the scanned text."""
 
 import ast
+import bisect
 import re
 from dataclasses import replace
 
-from .entry_evidence import quotes
+from .entry_evidence import occurrences, quotes
 
+_STATES_NONE = (
+    "Do the law's words state no calculation in each part where the entry says so?"
+)
 _NO_CALCULATION = "Does the file claim no calculation for these words?"
+_POINTS_TO = "Do the law's words point to each provision that the entry names?"
 _CALCULATION = "Does the rule for these words perform each listed operation in the order the law gives?"
 _SEPARATE = "Does each part belong to a different rule?"
 _SET_ASIDE = "Is each number, sign and word that the entry sets aside no part of the calculation?"
@@ -23,7 +28,9 @@ def questions(row):
     states = {part["states"] for part in row["parts"]}
     result = []
     if "no_computation" in states:
-        result.append(_NO_CALCULATION)
+        result += [_STATES_NONE, _NO_CALCULATION]
+    if any(part["points_to"] for part in row["parts"]):
+        result.append(_POINTS_TO)
     if "a_computation" in states:
         result.append(_CALCULATION)
     if any(part["not_operands"] or part["not_operations"] for part in row["parts"]):
@@ -210,6 +217,7 @@ def valid(row):
     )
 
 
+_FOR_A_CALCULATION = re.compile(r"\b(?:formula|values)\b")
 _NUMERIC_CALL = re.compile(
     r"abs|ceil|floor|round|len|days_between|calendar_years_to_months|"
     r"(?:sum|product|min|max|count)(?:_\w+)?"
@@ -249,7 +257,9 @@ def _claims_part(row, text, rules):
     for rule in rules:
         if not _calculates(rule):
             continue
-        excerpts = quotes(rule)
+        held = quotes(rule)
+        # A quote for the start day or a unit says nothing about what is calculated.
+        excerpts = [q for q in held if _FOR_A_CALCULATION.search(q[0])] or held
         if not excerpts or any(
             not rr.related(cite, row["citation_path"]) for _, cite, _ in excerpts
         ):
@@ -329,8 +339,9 @@ def apply(obligations, entries, positions):
         if not row or branch.computation_chapeaux or branch.text != row["text"]:
             yield branch
             continue
-        divided = (branch.start, branch.end) if len(row["parts"]) > 1 else None
-        for part, start, end in _parts(row):
+        parts = tuple(_parts(row))
+        cuts = (*(branch.start + start for _, start, _ in parts), branch.end)
+        for part, start, end in parts:
             if part["states"] == "no_computation":
                 if positions is not None:
                     positions.update(range(branch.start + start, branch.start + end))
@@ -341,7 +352,7 @@ def apply(obligations, entries, positions):
                 end=branch.start + end,
                 text=branch.text[start:end],
                 clause_part=part,
-                divided_clause=divided,
+                divided_clause=cuts if len(parts) > 1 else None,
                 structural_numeric_spans=tuple(
                     (a - start, b - start)
                     for a, b in branch.structural_numeric_spans
@@ -402,17 +413,51 @@ def shape_source(branch, source):
     return source[: branch.start] + branch.text + source[branch.end :]
 
 
-def parts_stating(clause, formulas, pattern):
-    """The calculations of a divided clause in whose words the pattern begins."""
-    starts = [clause.start + match.start() for match in pattern.finditer(clause.text)]
+def part_of(clause, at, formulas):
+    """The part that holds this place if an entry divides the clause, or else the clause.
+
+    Each part has its own roundings and conditions, like a clause that stands alone. The
+    second result says where the parts begin and the clause ends.
+    """
+    start, end, text = clause
+    for branch in formulas:
+        cuts = branch.divided_clause
+        if cuts and (cuts[0], cuts[-1]) == (start, end):
+            a, b = _around(cuts, at)
+            return (a, b, text[a - start : b - start]), cuts
+    return clause, None
+
+
+def _around(cuts, at):
+    i = bisect.bisect_right(cuts, at)
+    return cuts[i - 1], cuts[i]
+
+
+def rules_of(branch, names, rules, cite, text):
+    """The rules that can show what this branch of the source asks for.
+
+    The part of a divided clause belongs to a rule of its own. So a rule that quotes this
+    text, but no word of the part, shows nothing about it.
+    """
+    from . import reviewed_readings as rr
+
+    if branch.divided_clause is None:
+        return tuple(names)
+    start, end = _around(branch.divided_clause, branch.start)
+
+    def places(rule):
+        return [
+            place
+            for _, source, quote in quotes(rule)
+            if rr.related(source, cite)
+            for place in occurrences(text, quote)
+        ]
+
     return tuple(
-        part
-        for part in formulas
-        if part.divided_clause is not None
-        and part.path == clause.path
-        and part.divided_clause[0] <= clause.start
-        and clause.end <= part.divided_clause[1]
-        and any(part.start <= at < part.end for at in starts)
+        name
+        for name in names
+        if not (found := places(rules[name]))
+        or any(a < end and start < b for a, b in found)
     )
 
 

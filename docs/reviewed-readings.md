@@ -681,15 +681,17 @@ or words there, within that part. No two of these places overlap.
   these words only point to, if any. Leave out this unit and everything below
   it. A reference to a formula in another section can be such a part. The
   words ask for no calculation. Words that round an amount do, so list them as
-  an operation, `by_review`. If a rule quotes only this part and calculates,
-  the whole entry stands aside. A rule adding up several items can quote this
-  part together with other items.
+  an operation, `by_review`. If a rule calculates and quotes only this part for
+  its formula, the whole entry stands aside. A quote for a start day or a unit
+  doesn't count here. A rule adding up several items can quote this part
+  together with other items.
 * For `a_computation`, leave `points_to` empty. Give each operation in
   `operations` with its `at`, `print` and `kind`. Use `add`, `subtract`,
   `multiply` or `divide` where the check can compare the operation. Use
   `by_review` for a step such as taking a maximum. For each such step add a
   separate question quoting its full `print` to `reviewer_must_verify`.
-  With any other kind one `print` holds one operation.
+  With any other kind one `print` holds one operation. Give the whole phrase
+  that the check reads as the operation, such as “taking the rent away from”.
   A computation needs at least one operation.
 * In `not_operations` give the `at` and `print` of signs or words with another
   meaning, such as the hyphens in “end-of-year”. In `not_operands` give the
@@ -697,35 +699,40 @@ or words there, within that part. No two of these places overlap.
   `because`. A `label`, `reference` or `name` states no value. In the reviewed
   reading its number cannot be a constant of the rule showing the calculation,
   of a rule it reads or of a rule that reads it, even through other rules. A
-  number with a currency, a percent sign, a unit or another number beside it
-  states a value and can be none of these three, unless it stands alone on its
-  line. A `condition`, `period` or `precision` states a value used elsewhere. A
-  rule of the file must print that value in a formula or a value.
+  number states a value and can be none of these three if one of these stands
+  beside it: a percent sign or “percent”, a common currency, a unit of time from
+  minutes to years, a word for people such as “persons” or “children”, or
+  another number. This doesn't hold for a number alone on its line. A
+  `condition`, `period` or `precision` states a value used elsewhere. A rule of
+  the file must print that value in a formula or a value.
 
 A divisor can be the same number as a label, such as a quarter in a law with a
 subsection 4. Then give “quarter of” the kind `multiply`. The file writes 0.25.
 
 Include the questions from `clause_readings.questions(row)` word for word.
-The reviewer checks whether the file claims a calculation for words that
-state none, whether the rule performs each operation in the order the law
-gives, whether each number, sign and word set aside is no part of the
-calculation, and whether the parts belong to different rules.
+The reviewer checks whether the law's words state no calculation where the
+entry says so, and whether the file claims none for them. They check whether the
+words point to each provision in `points_to`, whether the rule performs each
+operation in the order the law gives, whether each number, sign and word set
+aside is no part of the calculation, and whether the parts belong to different
+rules.
 
 In the formula check the entry counts only where the check asks for the exact
 clause. It leaves a calculation shared with a lead-in alone. The check tries
 the printed calculation first. In the reviewed reading it blanks the two lists
-of exceptions before comparing the printed expression. The operation words
-and kinds it detects must be accounted for and the divisors must hold.
+of exceptions before comparing the printed expression. Each kind of operation
+it detects must be on the entry's list. So must each word such as “reduced” or
+“halved”. The divisors must hold.
 
 Where the entry divides the clause, the printed calculation of a part must also
-perform each operation that the entry lists, and each operation word in the part
-must be on a list. A rounding belongs to the part that states it. A condition is
-asked for as in the whole clause. In an undivided clause that states no
-computation, a condition needs a pair of cases like any other condition.
+perform each kind of operation that the entry lists, and each word such as
+“reduced” or “halved” in the part must be on a list.
 
 The check compares order and brackets where it reads the printed formula whole.
-The reviewer compares them for every calculation. Other demands, including
-numeric recall and cases for conditions, still apply.
+The reviewer compares them for every calculation. The separate count of numbers
+(numeric recall) is the same with and without an entry. The formula check itself
+asks for no number of a part that states no computation, and for no number
+listed as a label, a reference or a name.
 
 When the whole deferred provision is one such clause stating no computation,
 its reason can cite the provision in full and name a path in `points_to` as
