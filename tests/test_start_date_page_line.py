@@ -37,6 +37,15 @@ from tests.test_start_date_basis import (
     _write,
 )
 
+
+@pytest.fixture(autouse=True)
+def _read_as_main(monkeypatch):
+    # These tests pin the reading of main. The start forms that a manual, policy or
+    # guidance unit needs for a `printed` basis (#2941) are tested, with a guard
+    # against any start that this reading refuses, in test_manual_start_forms.py.
+    monkeypatch.setattr(sde, "needs_printed_start_form", lambda paths: False)
+
+
 PAGE = "us-az/manual/des/faa5/sample-page"
 UNIT = f"{PAGE}/block-2"
 LAST = f"{PAGE}/block-3"

@@ -36,6 +36,15 @@ from tests.test_encoder_manifest_ancestry import (  # noqa: F401 (fixtures)
     manifest_fixture,
 )
 
+
+@pytest.fixture(autouse=True)
+def _read_as_main(monkeypatch):
+    # These tests pin the reading of main. The start forms that a manual, policy or
+    # guidance unit needs for a `printed` basis (#2941) are tested, with a guard
+    # against any start that this reading refuses, in test_manual_start_forms.py.
+    monkeypatch.setattr(sde, "needs_printed_start_form", lambda paths: False)
+
+
 MANUAL = "us-zz/manual/agency/snap/block-3"
 STATUTE = "us/statute/7/2014/d"
 REGULATION = "us/regulation/7/273/9/d"

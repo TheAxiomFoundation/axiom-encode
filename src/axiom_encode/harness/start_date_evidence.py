@@ -78,7 +78,9 @@ only when a basis holds, computed by code from
 
 * ``printed``: the unit text, or the start-date proof evidence of the same
   rule, prints the date; not in a manual whose words around the date speak
-  against a start on it (:func:`_words_deny_start`), and not only as the last day
+  against a start on it (:func:`_words_deny_start`), in a manual, policy or
+  guidance unit only in a start form (:func:`_in_start_form`), and not only as
+  the last day
   of something or behind a title that does not say what the date is
   (:func:`_prints_no_start`);
 * ``heading``: the unit's witnessed publisher heading states it in the
@@ -2345,6 +2347,143 @@ def _words_deny_start(text: str, places: Iterable[int]) -> bool:
         found = _FRONT_OF_DAY.search(before)
         kinds.add(found and found.lastgroup)
     return None not in kinds and ("end" in kinds or kinds == {"since", "event"})
+
+
+# The document classes whose printed day is a `printed` start only in a start form
+# (:func:`_in_start_form`, #2941). Their pages print many stamps: the day of an
+# issue, a revision, an update, a memo or a manual letter, which two readers found
+# as the printed start of landed files. Statutes, regulations and rulemaking keep
+# the reading of :func:`_prints_start` without the forms.
+PRINTED_START_FORM_CLASSES = frozenset({MANUAL_DOCUMENT_CLASS, "policy", "guidance"})
+
+
+def needs_printed_start_form(citation_paths: Iterable[str]) -> bool:
+    """Whether a unit with these citation paths needs a start form for `printed`."""
+
+    return any(
+        citation_document_class(path) in PRINTED_START_FORM_CLASSES
+        for path in citation_paths
+    )
+
+
+# A stamp label directly in front of the day: the day of an issue, a revision, an
+# update or a release is never a printed start ("Revised June 20, 2025", "REVISED
+# 12/18/18", "Rev. 3/2022", "Reissued March 1, 2012", "Issue Date: 08/2020").
+_STAMP_LABEL_IN_FRONT = re.compile(
+    r"\b(?:revised|rev|revision(?:\s+date)?|updated|reissued|issued|issue\s+date"
+    r"|date\s+issued|released|release\s+date|reviewed|review\s+date|dated|published"
+    r"|posted|printed|last\s+(?:revised|updated|reviewed|modified|changed))"
+    r"(?:\s+(?:on|as\s+of|in))?\s*[.:,]?\s*\Z",
+    re.IGNORECASE,
+)
+# The start forms are a narrow, closed list of labels and headings (#2941). A start
+# word inside a sentence ("the rates are effective October 1, 2026") is no form:
+# on the development set such words named reference days, examples, eras and
+# replaced days too often.
+#
+# (a) An "Effective" label directly in front of the day: "Effective Date:
+# 10/01/2026", "Effective: 7/1/2024", "(Eff. 10/01/24)", "Monthly Deductions
+# Effective October 1, 2026". A lowercase "effective" counts only with "date" or
+# a colon.
+_EFFECTIVE_LABEL_IN_FRONT = re.compile(
+    r"(?:\b(?i:effective\s+dates?(?:\s*\(s\))?\s*:?|effective\s*:|eff\.)"
+    r"|\b(?:Effective|EFFECTIVE)(?:\s+(?i:on))?)\s*\Z"
+)
+# (b) "effective <day>" at the start of a line: "Effective October 1, 2026, the
+# standard deduction is ...", "(a) effective July 1, 2024".
+_EFFECTIVE_OPENS_LINE = re.compile(
+    r"\A[\s*\u2022\-]*(?:\(?\w{1,3}[.)]\s+)?effective\s+(?:on\s+)?\Z", re.IGNORECASE
+)
+# (d) A start word directly behind a dash: "Maximum Monthly Income \u2014 Effective
+# October 1, 2025", "Rates\u2013Effective". Not a hyphen: "non-effective".
+_START_BEHIND_DASH = re.compile(
+    r"[\u2012-\u2015]\s*(?:effective|eff\.|beginning|starting|commencing)"
+    r"\s+(?:on\s+)?\Z",
+    re.IGNORECASE,
+)
+# (e) "Implementation Date: <day>".
+_IMPLEMENTATION_DATE_LABEL = re.compile(
+    r"\bimplementation\s+date\s*:\s*\Z", re.IGNORECASE
+)
+# An older document anywhere in the clause in front of the start word: "Supersedes
+# Chapter 7 of the Manual, Effective", "[Repealed] Effective".
+_CLAUSE_OLDER_DOCUMENT = re.compile(
+    r"\b(?:supersed\w*|repeal\w*|rescind\w*)\b", re.IGNORECASE
+)
+# A negation, an older, proposed or tentative rule or a change of the page in the
+# two words directly in front of the start word: "no longer effective", "Prior
+# Effective Date", "Proposed Effective Date", "has been updated effective".
+_NEGATION_NEXT_TO_START = re.compile(
+    r"\b(?:not|no\s+longer|never|cannot|prior|previous|former|replac\w*|updated"
+    r"|revised|changed|proposed|original|tentative|old)\b\W*(?:\w+\W*)?\Z",
+    re.IGNORECASE,
+)
+# A clause that opens with a change of the page: the log of the page ("Updated to
+# show the limits Effective October 1, 2025").
+_CHANGE_LOG_CLAUSE = re.compile(r"\A\W*(?:updated|revised|changed)\b", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"\n|[;!?](?=\s)|\.(?=\s)")
+
+
+def _start_word_refused(before: str, word_start: int) -> bool:
+    """Whether the words in front of a start word at ``word_start`` refuse it."""
+
+    lead = before[:word_start]
+    ends = [end.end() for end in _CLAUSE_END.finditer(lead)]
+    clause = lead[ends[-1] if ends else 0 :]
+    return bool(
+        _CLAUSE_OLDER_DOCUMENT.search(clause)
+        or _NEGATION_NEXT_TO_START.search(lead)
+        or _CHANGE_LOG_CLAUSE.search(clause)
+    )
+
+
+def _start_form(text: str, place: int) -> str | None:
+    """The start form in which the day printed at ``place`` stands, if any (#2941).
+
+    The closed list, for a manual, policy or guidance unit: ``"label"`` (a), an
+    "Effective (Date)" label directly in front of the day; ``"line"`` (b),
+    "effective" at the start of the line; ``"dash"`` (d), a start word directly
+    behind a dash; ``"implementation"`` (e), "Implementation Date:". A title that
+    states a period (c) and the other forms of earlier heads kept too many
+    reference days on the development set and are no form. A stamp label
+    directly in front ("Revised", "Rev.", "Updated", "Reissued", "Issued", "Issue
+    date") makes no form. Any other place makes none.
+    """
+
+    start = max(0, place - _LABEL_WINDOW)
+    # U+019F stands for "ti" in stored text ("E\ufb00ec\u019fve"); NFKC does not fold
+    # it. The fold is only in this window, where it can only refuse less of what
+    # main already prints.
+    before = unicodedata.normalize("NFKC", _one_space(text[start:place])).replace(
+        "\u019f", "ti"
+    )
+    if start:
+        # The window can cut a word in two. What is left of it says nothing.
+        before = re.sub(r"\A\w+", "", before)
+    if _STAMP_LABEL_IN_FRONT.search(before):
+        return None
+    line = unicodedata.normalize(
+        "NFKC", text[text.rfind("\n", 0, place) + 1 : place]
+    ).replace("\u019f", "ti")
+    if _EFFECTIVE_OPENS_LINE.match(line):
+        return "line"
+    for form, shape in (
+        ("dash", _START_BEHIND_DASH),
+        ("label", _EFFECTIVE_LABEL_IN_FRONT),
+    ):
+        found = shape.search(before)
+        if found and not _start_word_refused(before, found.start()):
+            return form
+    found = _IMPLEMENTATION_DATE_LABEL.search(before)
+    if found and not _start_word_refused(before, found.start()):
+        return "implementation"
+    return None
+
+
+def _in_start_form(text: str, place: int) -> bool:
+    """Whether the day printed at ``place`` stands in a start form (#2941)."""
+
+    return _start_form(text, place) is not None
 
 
 # The last day of something, in the words directly in front of its date, in every
@@ -4946,6 +5085,7 @@ def _prints_start(
     prefixes: tuple[str, ...],
     manual: bool,
     explained: bool = False,
+    forms: bool = False,
 ) -> bool:
     """Whether a unit text prints ``value`` as a day that can be a start.
 
@@ -4953,7 +5093,12 @@ def _prints_start(
     a manual not only with words that deny a start (:func:`_words_deny_start`). In no
     text only as the last day of something or, with ``explained`` false, as a date
     behind a title that nothing explains (:func:`_prints_no_start`). ``explained``: a
-    corpus field says what the day is, and the text only has to print it.
+    corpus field says what the day is, and the text only has to print it. With
+    ``forms`` (a manual, policy or guidance unit, :func:`needs_printed_start_form`)
+    one place must also stand in a start form and be no last day
+    (:func:`_in_start_form`). The forms only narrow: the places and every other
+    test read the stored text as on main, so no day is printed here that main
+    refuses. The form test folds its window with NFKC only to refuse more.
     """
 
     text = without_register_citation_dates(without_manual_numbers(text, prefixes))
@@ -4962,6 +5107,13 @@ def _prints_start(
         bool(places)
         and not (manual and _words_deny_start(text, places))
         and not (_prints_last_days_only if explained else _prints_no_start)(text, value)
+        and (
+            not forms
+            or any(
+                _in_start_form(text, place) and not _is_last_day(text, place, value)
+                for place in places
+            )
+        )
     )
 
 
@@ -5581,7 +5733,9 @@ def start_basis(
     order: ``printed`` (the unit text prints the date, not only as the date of
     a register issue that it cites, as the last day of something or behind a bare
     title, :func:`_prints_no_start`, and in a manual its words
-    do not deny a start there, :func:`_words_deny_start`, or a start-date
+    do not deny a start there, :func:`_words_deny_start`; in a manual, policy or
+    guidance unit one place stands in a start form, :func:`_in_start_form`; or a
+    start-date
     proof text of the same rule from outside the unit body, whose atom cites
     this unit's requested path, prints it: :func:`start_date_proof_texts`,
     :func:`excerpt_prints_date`),
@@ -5608,11 +5762,14 @@ def start_basis(
             return None
     prefixes = evidence.manual_prefixes
     manual = any(map(is_manual_citation, evidence.unit_citation_paths))
+    forms = needs_printed_start_form(evidence.unit_citation_paths)
     quotes = (
         without_register_citation_dates(without_manual_numbers(text, prefixes))
         for text in proof_texts
     )
-    if _prints_start(source_text, start, prefixes=prefixes, manual=manual) or any(
+    if _prints_start(
+        source_text, start, prefixes=prefixes, manual=manual, forms=forms
+    ) or any(
         excerpt_prints_date(text, start) and not _prints_no_start(text, start)
         for text in quotes
     ):
@@ -6109,6 +6266,21 @@ def start_basis_issues(
                         without_manual_numbers(source_text, evidence.manual_prefixes)
                     ),
                     day,
+                )
+                else f"{where}: a date that the unit text prints, but in no start "
+                "form. In a manual, policy or guidance unit a printed day is a start "
+                "only in one of these forms: an `Effective` or `Effective Date` label "
+                "directly in front of it, `effective` at the start of a line, a start "
+                "word behind a dash, or `Implementation Date:`. A day of an issue, a "
+                "revision, an update, a memo or a page head is none. No other "
+                "evidence of this unit gives it a basis"
+                if day is not None
+                and needs_printed_start_form(evidence.unit_citation_paths)
+                and _prints_start(
+                    source_text,
+                    day,
+                    prefixes=evidence.manual_prefixes,
+                    manual=any(map(is_manual_citation, evidence.unit_citation_paths)),
                 )
                 else f"{where}: {what} with no basis in this unit's evidence. It "
                 "is not printed in the unit text (or, in a manual, only with "
