@@ -25,6 +25,7 @@ from axiom_encode.constants import (
     RULESPEC_ATOMIC_MODULE_ROOTS,
     RULESPEC_COMPOSITION_SPEC_ROOT,
 )
+from axiom_encode.edition_address import file_at_its_place
 from axiom_encode.harness.dependency_stubs import UnsafeRulespecContextPath
 from axiom_encode.harness.validator_pipeline import (
     _candidate_rulespec_repo_roots,
@@ -864,7 +865,7 @@ class _ReadSets:
         inputs of the waived module. The walk from a child follows its whole closure, which
         is more than the one hop the check reads.
         """
-        child_root = module.with_suffix("")
+        child_root = file_at_its_place(module).with_suffix("")
         if not child_root.is_dir():
             return []
         return sorted(

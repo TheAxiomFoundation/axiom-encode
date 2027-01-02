@@ -120,6 +120,12 @@ from axiom_encode.corpus_resolver import (
     resolve_local_corpus_source,
 )
 from axiom_encode.dated_rule_join import DatedRuleJoinError
+from axiom_encode.edition_address import (
+    file_at_its_place,
+    labels_at_their_place,
+    own_address_as_place,
+    place_in_the_law,
+)
 from axiom_encode.editorial_source_ancestry import (
     BIBLIOGRAPHIC_NOTICE,
     confirms_bibliographic_editorial_scope,
@@ -22002,7 +22008,7 @@ def repair_copied_cross_reference_summary(
     statute_path = (
         _statute_path_parts_for_file(rules_file, policy_repo_path)
         if policy_repo_path is not None
-        else _statute_path_parts_for_any_file(rules_file)
+        else _statute_path_parts_for_draft(rules_file, module)
     )
     if statute_path is None:
         return content, []
@@ -22072,15 +22078,21 @@ def _remove_summary_subsection_body(
     return repaired, True
 
 
-def _statute_path_parts_for_any_file(
-    rules_file: Path,
+def _statute_path_parts_for_draft(
+    rules_file: Path, module: Mapping[str, Any]
 ) -> tuple[str, str, tuple[str, ...]] | None:
+    """Title, section and fragments for a draft, which stands in no jurisdiction's
+    folder: the source row that it names says whose statute it is."""
     parts = rules_file.resolve(strict=False).parts
-    for index, part in enumerate(parts):
-        if part != "statutes":
-            continue
-        return _statute_path_parts_from_relative_parts(tuple(parts[index:]))
-    return None
+    if "statutes" not in parts:
+        return None
+    verification = module.get("source_verification")
+    source = verification if isinstance(verification, Mapping) else {}
+    jurisdiction = str(source.get("corpus_citation_path") or "").partition("/")[0]
+    place = file_at_its_place(
+        Path("/", jurisdiction, *parts[parts.index("statutes") :])
+    ).parts
+    return _statute_path_parts_from_relative_parts(place[place.index("statutes") :])
 
 
 def _statute_path_parts_from_relative_parts(
@@ -28251,13 +28263,15 @@ def find_source_subparagraph_coverage_issues(
     # The requested source takes precedence over the output file's location,
     # which can collapse to the parent under corpus fallback (see issue #71).
     # Preserve its literal identity for the registry and corpus authentication;
-    # only the existing outline scanner uses a case-folded scope.
+    # only the existing outline scanner uses a case-folded scope without an edition.
     requested_scope = _scope_prefix_from_requested_source(
         citation_path, requested_source, preserve_case=True
     ) or _source_subparagraph_coverage_scope_prefix(
         citation_path, rules_file=rules_file, preserve_case=True
     )
-    coverage_scope_prefix = tuple(part.lower() for part in requested_scope)
+    coverage_scope_prefix = tuple(
+        part.lower() for part in labels_at_their_place(citation_path, requested_scope)
+    )
     if _empty_deferred_editorial_source_slice(
         payload, content
     ) and _authoritative_deferred_editorial_source_slice(
@@ -28323,7 +28337,8 @@ def find_out_of_scope_rule_source_issues(
     """Flag executable rules sourced to sibling provisions of the encode target."""
     if not requested_source:
         return []
-    requested_targets = _source_citation_to_normalized_targets(requested_source)
+    requested_place = place_in_the_law(requested_source)
+    requested_targets = _source_citation_to_normalized_targets(requested_place)
     requested_target = requested_targets[0] if requested_targets else None
     if requested_target is None or len(requested_target) < 3:
         return []
@@ -28345,8 +28360,8 @@ def find_out_of_scope_rule_source_issues(
         if not isinstance(source, str) or not source.strip():
             continue
         source_targets = _source_citation_to_normalized_targets(
-            source,
-            context_source=requested_source,
+            own_address_as_place(source, requested_source),
+            context_source=requested_place,
         )
         if not source_targets:
             continue
@@ -28891,6 +28906,10 @@ def _deferred_output_subparagraph_paths(
         return set()
 
     base_parts = _rulespec_base_parts_for_corpus_path(citation_path)
+    own_parts = tuple(
+        normalize_rulespec_path_segment(part)
+        for part in citation_path.strip("/").split("/")[len(base_parts) + 1 :]
+    )
     # A module whose rulespec path does not mirror its corpus document (a
     # council policy module sourced from a scheme manual, say) cannot name a
     # corpus-mirror deferral target under an atomic root — `manuals/...` is
@@ -28914,7 +28933,13 @@ def _deferred_output_subparagraph_paths(
             and len(target_parts) > len(base_parts)
             and target_parts[: len(base_parts)] == base_parts
         ):
-            paths.add(tuple(part.lower() for part in target_parts[len(base_parts) :]))
+            labels = target_parts[len(base_parts) :]
+            if own_parts and labels[: len(own_parts)] == own_parts:
+                labels = (
+                    *labels_at_their_place(citation_path, own_parts),
+                    *labels[len(own_parts) :],
+                )
+            paths.add(tuple(part.lower() for part in labels))
             continue
         if (
             self_parts
@@ -29078,7 +29103,7 @@ def _source_citation_subparagraph_paths(
 
 
 def _source_subparagraph_citation_pattern(citation_path: str) -> re.Pattern[str] | None:
-    parts = citation_path.strip("/").split("/")
+    parts = place_in_the_law(citation_path.strip("/")).split("/")
     exact_corpus_path = re.escape(citation_path.strip("/"))
     if len(parts) >= 4 and parts[:2] == ["us", "statute"]:
         title = re.escape(parts[2])
@@ -29218,7 +29243,7 @@ def _top_level_subparagraph_path(path: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _format_source_subparagraph_citation(citation_path: str, label: str) -> str:
-    parts = citation_path.strip("/").split("/")
+    parts = place_in_the_law(citation_path.strip("/")).split("/")
     if len(parts) >= 4 and parts[:2] == ["us", "statute"]:
         return f"{parts[2]} USC {parts[3]}({label})"
     if len(parts) >= 3 and parts[0].startswith("us-") and parts[1] == "statute":
@@ -34556,6 +34581,14 @@ def _corpus_citation_path_covers_rules_file_scope(
     section_parts: tuple[str, ...],
     current_fragments: tuple[str, ...],
 ) -> bool:
+    place = place_in_the_law(citation_path.strip().strip("/"))
+    if place != citation_path and _corpus_citation_path_covers_rules_file_scope(
+        place,
+        root=root,
+        section_parts=section_parts,
+        current_fragments=current_fragments,
+    ):
+        return True
     parts = tuple(
         part.strip().lower()
         for part in citation_path.strip().strip("/").split("/")
@@ -34660,9 +34693,9 @@ def _deferred_output_targets_same_section_dependency(
         for value in values:
             if not isinstance(value, str):
                 continue
-            import_path, _separator, _symbol = value.partition("#")
+            named_path, _separator, _symbol = value.partition("#")
             if _rulespec_import_path_matches_static(
-                _normalize_rulespec_import_path_static(import_path),
+                _normalize_rulespec_import_path_static(place_in_the_law(named_path)),
                 normalized_import_base,
             ):
                 return True
@@ -34804,7 +34837,7 @@ def _same_section_path_parts_for_file(
     policy_repo_path: Path,
 ) -> tuple[str, tuple[str, ...], tuple[str, ...]] | None:
     """Return source root, section path, and child fragments for same-section imports."""
-    resolved_file = rules_file.resolve()
+    resolved_file = file_at_its_place(rules_file.resolve())
     resolved_root = policy_repo_path.resolve()
     relative_parts: tuple[str, ...] | None = None
     with contextlib.suppress(ValueError):
@@ -35403,7 +35436,7 @@ def find_child_fragment_reencoding_issues(
     if payload is None:
         return []
 
-    child_dir = rules_file.with_suffix("")
+    child_dir = file_at_its_place(rules_file).with_suffix("")
     if not child_dir.is_dir():
         return []
 
@@ -35808,7 +35841,7 @@ def _statute_path_parts_for_file(
     policy_repo_path: Path,
 ) -> tuple[str, str, tuple[str, ...]] | None:
     """Return title, section, and subsection fragments for a statute RuleSpec file."""
-    resolved_file = rules_file.resolve()
+    resolved_file = file_at_its_place(rules_file.resolve())
     resolved_root = policy_repo_path.resolve()
     relative_parts: tuple[str, ...] | None = None
     with contextlib.suppress(ValueError):
@@ -37262,7 +37295,7 @@ def find_missing_child_exception_import_issues(
     if not source_text or not _source_text_opens_exception_list(source_text):
         return []
 
-    child_root = rules_file.with_suffix("")
+    child_root = file_at_its_place(rules_file).with_suffix("")
     if not child_root.is_dir():
         return []
 
@@ -45335,7 +45368,9 @@ class ValidatorPipeline:
         issues: list[str] = []
         seen: set[tuple[str, str]] = set()
         for import_item in self._extract_import_items(content):
-            import_parts = self._normalized_import_parts(import_item)
+            import_parts = self._normalized_import_parts(
+                place_in_the_law(import_item.partition("#")[0])
+            )
             if len(import_parts) < 3 or import_parts[0] != "statutes":
                 continue
             if import_parts[:3] == current_section_parts:
@@ -46564,7 +46599,7 @@ class ValidatorPipeline:
     def _infer_section_from_rulespec_path(self, rulespec_file: Path) -> str | None:
         """Infer the USC section from the RuleSpec file path."""
         resolved_root = self.policy_repo_path.resolve()
-        resolved_file = rulespec_file.resolve()
+        resolved_file = file_at_its_place(rulespec_file.resolve())
         with contextlib.suppress(ValueError):
             relative = resolved_file.relative_to(resolved_root)
             if (

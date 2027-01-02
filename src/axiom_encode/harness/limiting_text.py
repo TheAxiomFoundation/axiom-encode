@@ -56,6 +56,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from axiom_encode.corpus_resolver import ActiveCorpusBodyRow, parent_citation_paths
+from axiom_encode.edition_address import place_in_the_law
 
 Rows = Mapping[str, ActiveCorpusBodyRow]
 #: A row's own text: its proven pieces and the reasons for what is not given.
@@ -172,14 +173,17 @@ class _References:
     """The rows of one section that a text of this section names."""
 
     def __init__(self, section: str, rows: Rows) -> None:
-        self.rows, self.section = rows, section
+        self.section = section
+        # The row of each place in the law: a paragraph can be stored only with an
+        # edition at the end of its address, and a text names the place.
+        self.stored = {place_in_the_law(path): path for path in rows}
         self.depth = section.count("/") + 1
         self.order = _file_order(rows)
         parts = section.split("/")
         self.by_level = parts[:2] == ["us", "statute"]
         # A section can open with paragraph (1): it has no subsections.
         self.first_level = 1
-        children = [path for path in rows if _parent(path) == section]
+        children = [path for path in self.stored if _parent(path) == section]
         if children and all(path.rpartition("/")[2].isdigit() for path in children):
             self.first_level = 2
         self.own_number: re.Pattern[str] | None = None
@@ -204,7 +208,7 @@ class _References:
             # The outermost row that exists: "(a)(1)" counts from the section.
             ends = list(range(self.depth, len(base) + 1))
         for end in ends:
-            if "/".join([*base[:end], *steps]) in self.rows:
+            if "/".join([*base[:end], *steps]) in self.stored:
                 return [*base[:end], *steps]
         return None
 
@@ -215,24 +219,24 @@ class _References:
         """
 
         for end in range(len(before) - len(steps), self.depth - 1, -1):
-            if "/".join([*before[:end], *steps]) in self.rows:
+            if "/".join([*before[:end], *steps]) in self.stored:
                 return [*before[:end], *steps]
         return None
 
     def _between(self, first: str, last: str) -> list[str]:
-        """The rows of a range, when both ends stand under one parent."""
+        """The places of a range, when both ends stand under one parent."""
 
         if _parent(first) != _parent(last):
             return []
-        beside = [path for path in self.rows if _parent(path) == _parent(first)]
-        beside.sort(key=self.order)
+        beside = [path for path in self.stored if _parent(path) == _parent(first)]
+        beside.sort(key=lambda path: self.order(self.stored[path]))
         return beside[beside.index(first) : beside.index(last) + 1]
 
     def named_in(self, text: str, base_path: str) -> set[str]:
         """The rows that ``text`` names; the text is own text of ``base_path``."""
 
         found: set[str] = set()
-        base = base_path.split("/")
+        base = place_in_the_law(base_path).split("/")
         starts = [
             (match.end(), match["word"].casefold()) for match in _WORD.finditer(text)
         ]
@@ -264,7 +268,7 @@ class _References:
                 if not (self.own_section and self.own_section.match(text, at)):
                     continue
             found |= names
-        return found
+        return {self.stored[name] for name in found}
 
 
 def _paragraph_groups(

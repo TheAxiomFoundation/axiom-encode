@@ -196,6 +196,7 @@ from .corpus_resolver import (
     split_proof_evidence_text,
     validate_corpus_release_name,
 )
+from .edition_address import place_in_the_law
 from .encode_apply_checks import (
     apply_landing_path_refusal,
     apply_plan_capture_issue,
@@ -61487,11 +61488,14 @@ def _try_repair_generated_deferred_canonical_citations_for_apply(
     source_root = verification.get("corpus_citation_path")
     if not isinstance(source_root, str):
         return []
-    cfr = re.fullmatch(r"us/regulation/(\d+)/(\d+)/(\d+)", source_root)
+    place = place_in_the_law(source_root)
+    cfr = re.fullmatch(r"us/regulation/(\d+)/(\d+)/(\d+)", place)
     if cfr is None:
         return []
     title, part, section = cfr.groups()
-    output_root_anchor = f"us:regulations/{title}-cfr/{part}/{section}"
+    output_root_anchor = (
+        f"us:regulations/{title}-cfr/{part}/{section}{source_root.removeprefix(place)}"
+    )
 
     def _unique_value(node: object, key: str) -> object | None:
         if not isinstance(node, MappingNode):
@@ -62569,7 +62573,7 @@ def _source_coverage_output_path(base_anchor: str, *, citation: str) -> str:
     ]
     if not segments:
         return base_anchor
-    anchor_path = base_anchor.rsplit(":", 1)[-1].strip("/")
+    anchor_path = place_in_the_law(base_anchor).rsplit(":", 1)[-1].strip("/")
     anchor_segments = anchor_path.split("/") if anchor_path else []
     if (
         len(anchor_segments) >= len(segments)

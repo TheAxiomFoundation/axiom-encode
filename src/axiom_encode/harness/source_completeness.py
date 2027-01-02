@@ -66,6 +66,7 @@ from axiom_encode.checks import (
     partition_by_enforcement,
     retype,
 )
+from axiom_encode.edition_address import place_in_the_law
 from axiom_encode.form_numeric_structure import form_numeric_locator_spans
 from axiom_encode.form_source_structure import mask_form_display
 from axiom_encode.harness import answered_elsewhere, reviewed_readings
@@ -2020,6 +2021,7 @@ _CFR_SPAN_ONLY_TITLE = "0"
 _CFR_PATH_CITATION = re.compile(
     r"(?<![A-Za-z0-9_:/-])us/regulation/(?P<cfr_title>\d+)/(?P<cfr_part>\d+)/"
     r"(?P<cfr_section>\d+)(?P<cfr_path_tail>(?:/[a-z0-9]+)*+)"
+    r"(?:--edition-\d{4}-(?:0[1-9]|1[0-2]))?+"
     + _CFR_CITATION_TAIL
     + r"(?![A-Za-z0-9_/#\-])(?!\.[A-Za-z0-9])"
     + "(?!\\s*(?:through|thru|to|[-\u2010-\u2015\u2212])\\s*"
@@ -2045,10 +2047,18 @@ class _CfrCitation:
         return self.title, self.part, self.section
 
 
+def _last_segment_of_place(address: str) -> str:
+    """The section or paragraph that an address names last, without its edition."""
+
+    return place_in_the_law(address.rstrip("/")).rsplit("/", 1)[-1]
+
+
 def _cfr_unit_identity(corpus_citation_path: str) -> tuple[str, str, str] | None:
     """Return title, part and section of a CFR section or paragraph unit."""
 
-    match = _CFR_UNIT_CITATION_PATH.fullmatch(corpus_citation_path.strip("/"))
+    match = _CFR_UNIT_CITATION_PATH.fullmatch(
+        place_in_the_law(corpus_citation_path.strip("/"))
+    )
     if match is None:
         return None
     return (
@@ -2805,7 +2815,8 @@ def _reason_defers_on_own_cfr_section(reason: str, corpus_citation_path: str) ->
     if cfr_unit is None or not reason:
         return False
     unit_fragments = tuple(
-        part.lower() for part in corpus_citation_path.strip("/").split("/")[5:]
+        part.lower()
+        for part in place_in_the_law(corpus_citation_path.strip("/")).split("/")[5:]
     )
     if not unit_fragments:
         return False
@@ -2893,7 +2904,7 @@ def _imprecise_deferral_retry_shape(
             branch_hint = _RECOGNIZED_DEFERRAL_CITATION_HINT
     elif path and corpus_citation_path.startswith("us/statute/"):
         with contextlib.suppress(ValueError):
-            citation = parse_usc_citation(corpus_citation_path)
+            citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
             section = normalize_rulespec_path_segment(citation.section)
             fragments = "".join(
                 f"({normalize_rulespec_path_segment(part)})"
@@ -14030,7 +14041,7 @@ def _paths_from_source_reference(
         and _US_CORPUS_CITATION_PATH.match(corpus_citation_path) is not None
     )
     reference_aliases = _authoritative_source_unit_aliases(corpus_citation_path)
-    current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    current_section = _last_segment_of_place(corpus_citation_path)
     # Another citation of this unit after a designation list (`(a)(1), (2),
     # and 7 CFR 273.4(b)`) keeps the list on this unit. A bare `§ 4(b)` names
     # no title or part (`§ 4(b) of the Act`), so it does not count.
@@ -14453,7 +14464,7 @@ def _source_reference_targets_authoritative_unit(
         if candidate
     ):
         return True
-    current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    current_section = _last_segment_of_place(corpus_citation_path)
     return bool(
         current_section
         and re.search(
@@ -14471,7 +14482,8 @@ def _authoritative_source_unit_aliases(
 
     canonical = corpus_citation_path.rstrip("/")
     aliases = [canonical, _rulespec_target_base(canonical)]
-    parts = canonical.split("/")
+    place = place_in_the_law(canonical)
+    parts = place.split("/")
     if (
         len(parts) == 5
         and parts[:2] == ["us", "regulation"]
@@ -14490,7 +14502,7 @@ def _authoritative_source_unit_aliases(
         aliases.extend(
             (f"{title} USC {statute_section}", f"{title} U.S.C. {statute_section}")
         )
-    if us_code_unit_chain(canonical) is not None:
+    if us_code_unit_chain(place) is not None:
         # A finding names an item of this unit's list as in `42 U.S.C.
         # 1437c-1(b)(3)(A)(ii)`; the House prints that section with an en dash.
         title, section, *scope = parts[2:]
@@ -15718,7 +15730,7 @@ def _reason_identifies_blocker(
     """Bind a typed blocker to the legal section or concept named in prose."""
 
     target_path, _separator, symbol = blocker.partition("#")
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     target_instrument = _citation_instrument_identity(target_path)
     corpus_instrument = (
         _citation_instrument_identity(corpus_citation_path)
@@ -15783,7 +15795,7 @@ def _source_scope_identifies_blocker(
     ):
         return False
     target_path = blocker.partition("#")[0]
-    section = target_path.rstrip("/").rsplit("/", 1)[-1]
+    section = _last_segment_of_place(target_path)
     references = tuple(
         match
         for match in _EXPLICIT_LEGAL_SECTION_REFERENCE.finditer(source_scope_text)
@@ -18031,7 +18043,7 @@ def _reason_dependency_is_source_bound(
         ):
             return True
     try:
-        current_citation = parse_usc_citation(corpus_citation_path)
+        current_citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
     except ValueError:
         current_citation = None
     usc_dependencies = _qualified_usc_dependencies(reason)
@@ -18113,7 +18125,7 @@ def _reason_dependency_is_source_bound(
             return True
 
     current_section = normalize_rulespec_path_segment(
-        corpus_citation_path.rstrip("/").rsplit("/", 1)[-1].lower()
+        _last_segment_of_place(corpus_citation_path).lower()
     )
     for match in _PRECISE_DEFERRAL_DEPENDENCY.finditer(reason):
         if any(
@@ -18207,7 +18219,7 @@ def _reason_names_missing_same_act_dependency(
         strict_terminal=True,
     )
     if not exact_current_branch:
-        current_section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+        current_section = _last_segment_of_place(corpus_citation_path)
         branch_pattern = r"\s*".join(
             rf"\(\s*{re.escape(normalize_rulespec_path_segment(part))}\s*\)"
             for part in path
@@ -22205,7 +22217,7 @@ def _current_statute_branch_patterns(
 
     if corpus_citation_path.startswith("us/statute/"):
         try:
-            citation = parse_usc_citation(corpus_citation_path)
+            citation = parse_usc_citation(place_in_the_law(corpus_citation_path))
         except ValueError:
             return ()
         complete_usc_branch = (*citation.fragments, *path)
@@ -22484,7 +22496,7 @@ def _branch_reason_citation_form(
         return None
     if unit.startswith("us/statute/"):
         try:
-            citation = parse_usc_citation(unit)
+            citation = parse_usc_citation(place_in_the_law(unit))
         except ValueError:
             return None
         fragments = "".join(

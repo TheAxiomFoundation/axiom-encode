@@ -315,7 +315,7 @@ def _cited_paths(
 ) -> set[tuple[str, ...]]:
     """The addresses in this unit that the rules' `source:` strings name."""
 
-    section = corpus_citation_path.rstrip("/").rsplit("/", 1)[-1]
+    section = sc._last_segment_of_place(corpus_citation_path)
     paths: set[tuple[str, ...]] = set()
     for rule, source in _rule_sources(payload):
         # "(b) (1)" would be read as (b). "§ 2020" can also stand in a citation of

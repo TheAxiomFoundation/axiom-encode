@@ -15,6 +15,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from axiom_encode.edition_address import own_address_as_place, place_in_the_law
+
 _LEVEL_COUNT = 7
 _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10}
 _RANGE_LIMIT = 25
@@ -139,7 +141,8 @@ def read_unit_source_label(source: str, unit_path: str) -> UnitSourceLabel | Non
     remarks in words.
     """
 
-    parts = unit_path.strip().rstrip("/").split("/")
+    source = own_address_as_place(source, unit_path.strip().rstrip("/"))
+    parts = place_in_the_law(unit_path.strip().rstrip("/")).split("/")
     if len(parts) < 4 or parts[:2] != ["us", "statute"] or not parts[2].isdigit():
         return None
     title, section, *scope = parts[2:]

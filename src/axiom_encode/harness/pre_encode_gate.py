@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..edition_address import place_in_the_law
 from ..failure_classes import CORPUS, DEPENDENCY, SELECTION
 from ..source_text_signals import (
     CONTENTS_MARKER,
@@ -251,7 +252,8 @@ def _marker_key(value: str) -> str:
 def _target_markers(citation_path: str) -> frozenset[str]:
     """Return the keys a locator may use to name the target itself."""
 
-    segments = [segment for segment in citation_path.split("/") if segment]
+    place = place_in_the_law(citation_path)
+    segments = [segment for segment in place.split("/") if segment]
     keys = set()
     for count in range(1, min(4, len(segments)) + 1):
         key = _marker_key("".join(segments[-count:]))
