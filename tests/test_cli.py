@@ -27531,6 +27531,11 @@ rules:
         federal_file.write_text(
             """format: rulespec/v1
 rules:
+- name: snap_state_standard_utility_allowance_delegation
+  kind: source_relation
+  source_relation:
+    type: delegates
+    target: us:regulations/7-cfr/273/9#snap_utility_allowance_for_shelter_costs
 - name: snap_standard_utility_allowance_state_option
   kind: derived
   entity: Household
@@ -30078,6 +30083,11 @@ rules:
         federal_file.write_text(
             """format: rulespec/v1
 rules:
+- name: snap_state_standard_utility_allowance_delegation
+  kind: source_relation
+  source_relation:
+    type: delegates
+    target: us:regulations/7-cfr/273/9#snap_utility_allowance_for_shelter_costs
 - name: snap_standard_utility_allowance_state_option
   kind: derived
   entity: Household
