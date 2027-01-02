@@ -1,0 +1,85 @@
+- name: qualifying claimant satisfies every condition
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.qualifies_for_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.claims_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.earns_income_in_utah_reported_on_w2: true
+  output:
+    us-ut:statutes/59-10-1044#qualifying_earned_income_credit_claimant: holds
+- name: federal qualification is required
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.qualifies_for_federal_earned_income_tax_credit: false
+    us-ut:statutes/59-10-1044#input.claims_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.earns_income_in_utah_reported_on_w2: true
+  output:
+    us-ut:statutes/59-10-1044#qualifying_earned_income_credit_claimant: not_holds
+- name: claiming the federal credit is required
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.qualifies_for_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.claims_federal_earned_income_tax_credit: false
+    us-ut:statutes/59-10-1044#input.earns_income_in_utah_reported_on_w2: true
+  output:
+    us-ut:statutes/59-10-1044#qualifying_earned_income_credit_claimant: not_holds
+- name: Utah income reported on W2 is required
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.qualifies_for_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.claims_federal_earned_income_tax_credit: true
+    us-ut:statutes/59-10-1044#input.earns_income_in_utah_reported_on_w2: false
+  output:
+    us-ut:statutes/59-10-1044#qualifying_earned_income_credit_claimant: not_holds
+- name: federal percentage is less than Utah wages
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.federal_earned_income_tax_credit_entitled_on_federal_return: 3000
+    us-ut:statutes/59-10-1044#input.total_utah_wages_reported_on_w2: 1000
+  output:
+    us-ut:statutes/59-10-1044#federal_percentage_earned_income_credit_amount: 600
+    us-ut:statutes/59-10-1044#tentative_earned_income_credit_amount: 600
+- name: Utah wages limit the tentative amount
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.federal_earned_income_tax_credit_entitled_on_federal_return: 3000
+    us-ut:statutes/59-10-1044#input.total_utah_wages_reported_on_w2: 400
+  output:
+    us-ut:statutes/59-10-1044#federal_percentage_earned_income_credit_amount: 600
+    us-ut:statutes/59-10-1044#tentative_earned_income_credit_amount: 400
+- name: federal percentage equals Utah wages
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input:
+    us-ut:statutes/59-10-1044#input.federal_earned_income_tax_credit_entitled_on_federal_return: 3000
+    us-ut:statutes/59-10-1044#input.total_utah_wages_reported_on_w2: 600
+  output:
+    us-ut:statutes/59-10-1044#federal_percentage_earned_income_credit_amount: 600
+    us-ut:statutes/59-10-1044#tentative_earned_income_credit_amount: 600
+- name: excess credit cannot be carried forward or back
+  period:
+    period_kind: tax_year
+    start: '2024-01-01'
+    end: '2024-12-31'
+  input: {}
+  output:
+    us-ut:statutes/59-10-1044#excess_earned_income_credit_carryforward_or_carryback_allowed: not_holds

@@ -1,0 +1,39 @@
+{
+  "schema": "axiom-encode/us-replay-fixture/v1",
+  "origin": "local-diagnostic",
+  "run_id": "local-ut-earned-income-credit-e551d1f4",
+  "citation": "us-ut/statute/59-10-1044",
+  "module_path": "us-ut/statutes/59-10-1044.yaml",
+  "policy_prefix": "us-ut",
+  "split": "visible",
+  "recorded_verdict": "rejected",
+  "encoder_commit": "57cae9550e3875a21739c9d193091c26a53e24dd",
+  "encoder_tree": "a592181b6d4ce7f6dcf6e1a0fc20665d1402b7b6",
+  "encoder_version": "0.2.2453",
+  "local_run_id": "e551d1f4",
+  "source_url": "https://le.utah.gov/xcode/Title59/Chapter10/C59-10-S1044_2023050320230503.pdf",
+  "corpus_ref": "7822462a7bb07222decc2896a86650f1208ca354",
+  "diagnostic_command": "python scripts/replay_us_failure_bundles.py replay --fixtures tests/fixtures/us_replay_benchmark --jobs 1 --out /tmp/replay.json",
+  "input_origins": {
+    "candidate.yaml": "tests/fixtures/local-ut-earned-income-credit-e551d1f4/candidate.yaml",
+    "candidate.test.yaml": "tests/fixtures/local-ut-earned-income-credit-e551d1f4/candidate.test.yaml",
+    "source.txt": "tests/fixtures/local-ut-earned-income-credit-e551d1f4/source.txt"
+  },
+  "context_imports": {},
+  "context_origins": {},
+  "provider_git_blob_sha1": {},
+  "recorded_rules": [
+    "complete-source-unit:deferral",
+    "complete-source-unit:numeric-recall",
+    "complete-source-unit:structure",
+    "complete-source-unit:tests",
+    "numeric-occurrence",
+    "source-binding"
+  ],
+  "files": {
+    "candidate.yaml": "136dec849dddbcc0a9e2c94983095ecc17bfb438c82258467691e7bb3d122e86",
+    "candidate.test.yaml": "38600b7ad19b6529f5fa5df477a1f8dae567e7a118b58922d36d8885854cb600",
+    "source.txt": "0b95bd6bfc6c56c7dd178fb6405d0a33b9e6f1215d17d75b48e49170b85535eb",
+    "issues.json": "55193a08d85e88d1f803373f945b57af25032d10138ee8c8369dfee6fc5cb2ac"
+  }
+}
