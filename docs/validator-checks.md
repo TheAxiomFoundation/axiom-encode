@@ -2599,6 +2599,55 @@ also looks at whether one household in the cases has both kinds of person, how o
 share is applied, also in a rule that the formula reads, and whether an imported rule
 that the condition reads changes between the dates of the cases.
 
+**A printed limit beside the stated amount of an import.** For
+`complete-source-unit:tests/boundary-unexercised`, a case at a printed limit has to turn
+on one of its facts: the check changes the fact and works the case out again. An imported
+amount has no value of its own there. In "If the computation results in an allotment of
+less than $10, then no issuance shall be made for the initial month" (7 CFR
+273.10(a)(1)(iii)(C)) the allotment for the full month comes from another file. Its stated
+amount stays while the check changes the fact (`harness/stated_amounts.py`) if all of this
+holds:
+
+- One rule of the file is exactly the import: a number, whose whole formula is the
+  imported name in every version, without a field such as `rounding`. Its proof names this
+  one import and the hash of the file as it is. No other rule is exactly the same import.
+- Every case of the file states that rule's value as one number. The engine works the
+  value out from the other file in each case, so a wrong one fails there.
+- The changed fact has no part in the import. The check looks up every file behind it,
+  through all `imports`, and finds the fact's name in none of them, at any place, a
+  description included (a comment doesn't count). The same goes for every name that this
+  file, or a file that isn't behind the import, gives: the name of a rule, the target of a
+  `source_relation` record such as `sets`, and the `member_relation` of a derived relation,
+  since the engine reads all files with one list of names. The imported file itself has the
+  rule that the import names, and no record names a rule of this file.
+- The comparison decides. The changed fact turns the comparison round. In the case and in
+  the changed case the result is known, and it would be another one if the comparison alone
+  came out the other way. A rule that reads an imported yes or no beside the comparison
+  doesn't show that, in either order. It can if a rule of its own hands the yes or no on,
+  the case states it, and the file that it comes from has no imports, lists the facts that
+  the yes or no reads, the changed one not among them, and uses no function in it. Its names
+  are checked as in the point before: this file and every other one give none that stands in
+  it. No record in it names one of its own rules.
+
+So the finding also stays for:
+
+- a cap such as `min(amount, limit)`: at the limit both sides give the same amount;
+- $10 for the last day of the month, if the comparison stands in the rule of the amount: a
+  day later the amount is $0 with the limit and without it. A case with $10 for several days
+  shows the limit, or a yes-or-no rule of its own;
+- a limit on an amount that is made of imports alone, because no fact of the file changes it;
+- the same comparison twice in one formula.
+
+If a file behind any import of this file is missing, is a composition, or has a name twice
+or a merged key at its top, in `module`, in a rule, in a `source_relation` or in a
+`derived_relation`, nothing changes. The same goes if one of the files happens to use the
+fact's name, or the name of a rule that another file gives, for something else. Pairs of
+cases, rounding and formulas are checked as before. Whoever reviews the file checks that the
+import is the amount that the sentence means, and that the law doesn't tie it to the changed
+fact in another way. Names don't show that: for a destitute household only income received up
+to the date of application counts (7 CFR 273.10(e)(3)(iv)), so there the day moves the full
+month's allotment too.
+
 **The phaseout definitions of Rev. Proc. 2025-32, section 4.06, and Rev. Proc. 2026-35,
 section 3.06.** Both sections, for 2026 and for 2027, say twice that an amount is met by
 "adjusted gross income (or, if greater, earned income)". For
