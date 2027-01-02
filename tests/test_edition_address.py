@@ -9,7 +9,6 @@ counts for itself alone.
 from __future__ import annotations
 
 import json
-import re
 from datetime import date
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -434,8 +433,10 @@ def test_each_reading_takes_the_place(name):
     assert answer("--edition-2026") != answer("")
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_a_source_that_leaves_a_section_aside_names_no_blocker(ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_a_source_that_leaves_a_section_aside_names_no_blocker(ending, found):
     def waits(source):
         return sc._source_scope_identifies_blocker(
             source,
@@ -443,7 +444,7 @@ def test_a_source_that_leaves_a_section_aside_names_no_blocker(ending):
             corpus_citation_path="us/statute/7/9916",
         )
 
-    assert waits("The amount is determined under section 9915.")
+    assert waits("The amount is determined under section 9915.") is found
     assert not waits("Section 9915 remains unaffected.")
 
 
@@ -499,6 +500,8 @@ def test_a_rule_names_its_own_paragraph_of_a_statute():
     assert wanted is not None
     assert read_unit_source_label("7 USC 9915(o)(2)(A)(i)", place + ENDING) == wanted
     assert read_unit_source_label("7 USC 9915(o)(3)(A)(i)", place + ENDING) is None
+    half = place + "--edition-2026"
+    assert read_unit_source_label("7 USC 9915(o)(2)(A)(i)", half) is None
     own = read_unit_source_label(f"{place}{ENDING}(i)", place + ENDING)
     assert own == wanted
     assert read_unit_source_label(f"{place}{ENDING}(i)", place) is None
@@ -527,22 +530,26 @@ def module(address: str, source: str, output: str | None = None) -> str:
     )
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_a_rule_of_the_requested_paragraph_is_in_scope(ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_a_rule_of_the_requested_paragraph_is_in_scope(ending, found):
     def issues(source):
         return vp.find_out_of_scope_rule_source_issues(
             module(LAW + ending, source), requested_source=LAW + ending
         )
 
-    assert not issues("7 USC 9915(o)(2)(A)")
-    assert not issues("7 USC 9915(o)(2)(A), sentence 2")
+    for source in ("7 USC 9915(o)(2)(A)", "7 USC 9915(o)(2)(A), sentence 2"):
+        assert len(issues(source)) == (0 if found else 1)
     assert not issues(LAW + ending)
     assert not issues(f"{LAW}{ending}, table 1")
     assert len(issues("7 USC 9915(o)(3)(A)")) == 1
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_the_coverage_of_a_paragraph_reads_its_label(ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_the_coverage_of_a_paragraph_reads_its_label(ending, found):
     address = "us/regulation/7/900/7/b" + ending
     own = "us:regulations/7-cfr/900/7/b" + ending
     text = '(b) "Caretaker" means a person who cares for a child.\n'
@@ -555,8 +562,8 @@ def test_the_coverage_of_a_paragraph_reads_its_label(ending):
             requested_source=address,
         )
 
-    found = issues("7 CFR 900.8")
-    assert len(found) == 1 and "7 CFR 900.7(b)" in found[0]
+    missing = issues("7 CFR 900.8")
+    assert len(missing) == found and all("7 CFR 900.7(b)" in text for text in missing)
     assert not issues("7 CFR 900.7(b)")
     assert not issues("7 CFR 900.8", f"{own}#person_exempt_by_care")
 
@@ -591,17 +598,19 @@ def test_a_deferral_names_a_place_of_the_section(tmp_path, ending):
     assert len(found) == 1 and "regulations/7-cfr/900/7/b/1" in found[0]
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_a_name_that_repeats_the_paragraph(tmp_path, ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_a_name_that_repeats_the_paragraph(tmp_path, ending, found):
     policy = tmp_path / "rulespec-us" / "us"
     file = policy / "statutes/7/9915/o" / f"2{ending}.yaml"
     content = module(LAW + ending, "7 USC 9915(o)(2)").replace(
         "person_exempt", "person_exempt_9915_o_2"
     )
-    found = vp.find_rule_name_path_suffix_issues(
+    issues = vp.find_rule_name_path_suffix_issues(
         content, rules_file=file, policy_repo_path=policy
     )
-    assert len(found) == 1
+    assert len(issues) == found
 
 
 def test_an_import_counts_for_its_own_address_alone():
@@ -641,8 +650,10 @@ def test_an_entry_counts_for_its_own_address_alone(monkeypatch):
         assert not rr.lookup(other, TEXT)
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_the_citation_form_in_a_deferral(tmp_path, ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_the_citation_form_in_a_deferral(tmp_path, ending, found):
     address = "us/regulation/7/900/7" + ending
     file = tmp_path / "us/regulations/7-cfr/900" / f"7{ending}.yaml"
     file.parent.mkdir(parents=True)
@@ -651,6 +662,7 @@ def test_the_citation_form_in_a_deferral(tmp_path, ending):
             address, "7 CFR 900.7(a)", f"us:regulations/7-cfr/900/7{ending}/b#care"
         ).replace("Not encoded here.", "7 CFR 900.7(b) needs the register of care.")
     )
+    draft = file.read_text()
     repaired = cli._try_repair_generated_deferred_canonical_citations_for_apply(
         SimpleNamespace(output_file=str(file)),
         output_root=tmp_path,
@@ -659,9 +671,10 @@ def test_the_citation_form_in_a_deferral(tmp_path, ending):
             f"canonical citation required in `reason` is `{address}(b)`"
         ],
     )
-    assert repaired == ["module.deferred_outputs[0].reason"]
-    assert re.search(
-        re.escape(f"reason: {address}(b) needs the register of care."), file.read_text()
+    assert repaired == (["module.deferred_outputs[0].reason"] if found else [])
+    cited = f"{address}(b)" if found else "7 CFR 900.7(b)"
+    assert file.read_text() == draft.replace(
+        "reason: 7 CFR 900.7(b) needs", f"reason: {cited} needs"
     )
 
 
@@ -710,14 +723,16 @@ SECTION_ROWS = {
 OLD, NEW, NEWEST = (f"(1) {age} words." for age in ("Old", "New", "Newest"))
 
 
-def snap_release(root: Path, words: dict[str, str]):
+def snap_release(
+    root: Path, words: dict[str, str], section: dict[str, str] = SECTION_ROWS
+):
     """Section 273.7 in one file, and (b)(1) as ``words`` has it for each ending.
 
-    The section prints ``EXEMPT_TEXT`` as its (b)(1). The row without an edition stands
+    The section prints the (b)(1) of ``section``. The row without an edition stands
     in its file, each row with one in a file of its own.
     """
 
-    texts = dict(SECTION_ROWS)
+    texts = dict(section)
     for depth in (7, 6, 5):
         for path in sorted({"/".join(path.split("/")[:depth]) for path in texts}):
             marker = "" if path == SNAP else f"({path.rpartition('/')[2]}) "
@@ -910,12 +925,15 @@ def test_the_label_of_a_row_with_an_edition_is_no_text_of_its_own(tmp_path):
     persons = f"{SECTION}/a"
     rule = "(b) A month counts for a person under paragraph (a)(2) of this section."
     first, second = "The first kind of person.", "(2) The second kind of person."
+    third = "(3) The third kind of person."
+    listed = f"(a) Persons.\n\n(1) {first}\n\n{second}\n\n{third}"
     rows = {
-        SECTION: f"(a) Persons.\n\n(1) {first}\n\n{second}\n\n{rule}",
-        persons: f"(a) Persons.\n\n(1) {first}\n\n{second}",
-        # Stored without its label, which the text above it prints.
+        SECTION: f"{listed}\n\n{rule}",
+        persons: listed,
+        # Stored without its label, which the text above it prints, and with it.
         f"{persons}/1{ENDING}": first,
         f"{persons}/2": second,
+        f"{persons}/3{ENDING}": third,
         f"{SECTION}/b{ENDING}": rule,
     }
     scope = ("us", "regulation", "2026-01-01-labels")
@@ -931,14 +949,28 @@ def test_the_label_of_a_row_with_an_edition_is_no_text_of_its_own(tmp_path):
     assert beside == {
         f"{SECTION}/b{ENDING}": (rule.removeprefix("(b) "),),
         f"{persons}/1{ENDING}": (first,),
+        f"{persons}/3{ENDING}": (third.removeprefix("(3) "),),
     }
+    half = "1--edition-2026"
+    assert surrounding_context._label(f"{persons}/{half}") == half
 
 
 def test_above_a_unit_only_a_row_without_an_edition_is_found(tmp_path):
-    release = snap_release(tmp_path, {ENDING: EXEMPT_TEXT})
-    above = [item.citation_path for item in around(f"{EXEMPT}/i", release).ancestors]
-    assert SNAP in above
-    assert not [path for path in above if path.startswith(EXEMPT)]
+    """Both rows print the unit, so each of them would prove its own words above it."""
+
+    item = "(i) A person of the first kind."
+    whole = f"{EXEMPT_TEXT}\n\n{item}"
+    section = {**SECTION_ROWS, EXEMPT: whole, f"{EXEMPT}/i": item}
+
+    def above(ending):
+        release = snap_release(tmp_path / f"one{ending}", {ending: whole}, section)
+        context = around(f"{EXEMPT}/i", release)
+        return {item.citation_path: item.pieces for item in context.ancestors}
+
+    assert above("")[EXEMPT] == (EXEMPT_TEXT.removeprefix("(1) "),)
+    alone = above(ENDING)
+    assert SNAP in alone
+    assert not [path for path in alone if path.startswith(EXEMPT)]
 
 
 def test_a_row_that_only_looks_like_an_edition_stays_a_row_of_its_own(tmp_path):
@@ -951,12 +983,14 @@ def test_the_text_above_is_read_without_the_second_row(tmp_path):
     once = snap_release(tmp_path / "once", {"": EXEMPT_TEXT})
     own = snap_release(tmp_path / "own", {"": OLD, ENDING: EXEMPT_TEXT})
     beside = snap_release(tmp_path / "beside", {"": EXEMPT_TEXT, ENDING: NEW})
+    half = snap_release(tmp_path / "half", {"": OLD, "--edition-2026": EXEMPT_TEXT})
     for read in (
         start_date_evidence._text_above_is_dateless,
         start_date_evidence._texts_above,
     ):
         assert read(EXEMPT + ENDING, own) == read(EXEMPT, once)
         assert read(f"{SNAP}/b/2", beside) == read(f"{SNAP}/b/2", once)
+        assert read(EXEMPT + "--edition-2026", half) != read(EXEMPT, once)
     assert start_date_evidence._text_above_is_dateless(EXEMPT + ENDING, own)
 
 
@@ -973,10 +1007,12 @@ def test_a_unit_is_no_sibling_of_its_own_place(tmp_path, ending):
     assert beside == (("Second",) if ending == ENDING else ("First", "Second"))
 
 
-@pytest.mark.parametrize("ending", ["", ENDING])
-def test_a_heading_that_prints_the_number_of_its_paragraph(ending):
+@pytest.mark.parametrize(
+    ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
+)
+def test_a_heading_that_prints_the_number_of_its_paragraph(ending, found):
     row = SimpleNamespace(citation_path=EXEMPT + ending, metadata={})
-    assert start_date_evidence._names_a_position("Paragraph 1", row)
+    assert start_date_evidence._names_a_position("Paragraph 1", row) is found
     assert not start_date_evidence._names_a_position("Exempt persons", row)
 
 
@@ -1016,7 +1052,11 @@ rules:
 @pytest.mark.parametrize(
     ("ending", "found"), [("", True), (ENDING, True), ("--edition-2026", False)]
 )
-def test_the_rule_files_below_a_unit_stand_below_its_place(tmp_path, ending, found):
+def test_the_rule_files_below_a_unit_stand_below_its_place(
+    tmp_path, monkeypatch, ending, found
+):
+    # The folder of the tests can lie inside another checkout.
+    monkeypatch.setattr(vp, "jurisdiction_prefix", lambda _root: "us")
     root = tmp_path / "rulespec-us" / "us"
     below = root / "regulations/7-cfr/900/7/b/1/vi.yaml"
     below.parent.mkdir(parents=True)
