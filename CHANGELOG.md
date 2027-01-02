@@ -1,3 +1,19 @@
+## 0.2.2595
+
+- Name the new paragraphs that replace an old file (#3544)
+- Read a U.S. Code list with "or" before its last section as references (#3508)
+- Carry a signed file when a cited text has moved or its source relations rest on the same texts (#3498)
+- Give each try at installing CI's dependencies a time limit (#3532)
+
+## 0.2.2594
+
+- Report reviewed candidate promotions to live-run telemetry (#2213)
+
+## 0.2.2593
+
+- Give Codex the long time limits from 2,500 characters of source and findings (#3531)
+- Let the local runner pass a list of required imports per unit (#3533)
+
 ## 0.2.2592
 
 - Compare a new module's inputs list with its compiled inputs (#3512)

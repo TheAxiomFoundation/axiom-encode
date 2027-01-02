@@ -21,6 +21,7 @@ from axiom_encode.corpus_attestation_carry import (
     CarryStatus,
     CarryVerdict,
     GuardCarry,
+    SuccessorRefusal,
     active_guard_carry,
     guard_pin_move_issues,
 )
@@ -59,6 +60,9 @@ ROWS = {
     "cited": (CITED, "text", None),
     "cited2": (CITED, "text two", None),
     "cited3": (CITED, "text three", None),
+    "amount": (CITED, "The amount is ten dollars.", None),
+    "amount-moved": (CITED, "The amount is ten dollars.", None),
+    "amount-changed": (CITED, "The amount is twelve dollars.", None),
     "imported": (IMPORTED, "nine", None),
     "imported2": (IMPORTED, "nine two", None),
     "stub": (STUB, "three", None),
@@ -147,6 +151,10 @@ class TestPinMove:
         for name, (path, body, metadata) in ROWS.items():
             row = {"citation_path": path, "body": body}
             row.update({"metadata": metadata} if metadata else {})
+            if path == CITED:
+                # The document that each release signs for the scope.
+                source = f"sources/us/statute/2026-{name}/fixture-source.txt"
+                row["source_path"] = source
             _write(corpus, *_scopes(name), [row])
         selectors = corpus / "manifests/releases"
         selectors.mkdir(parents=True)
@@ -339,6 +347,40 @@ class TestPinMove:
         assert list(named) == sorted(reasons)
         assert all(reason in named[label] for label, reason in reasons.items())
         assert self.report["guard_passed"] is False
+
+    # At the citation, the release that the manifest names holds another text
+    # than the base pin, or the same one.
+    @pytest.mark.parametrize("signed", ["cited", "amount"])
+    def test_a_manifest_whose_cited_text_only_moved_between_the_pins_is_not_named(
+        self, tmp_path, signed
+    ):
+        self._build(
+            tmp_path,
+            signed=_swap("cited", signed),
+            base=_swap("cited", "amount"),
+            new=(*_swap("cited", "amount-moved"), "other"),
+        )
+        assert _named(self._issues()) == {}
+        refused = {MANIFEST: "context-changed"} if signed == "cited" else {}
+        assert self.report["refused"] == refused
+
+    @pytest.mark.parametrize("signed", ["cited", "amount"])
+    def test_a_manifest_whose_cited_text_moved_with_another_word_is_named(
+        self, tmp_path, signed
+    ):
+        self._build(
+            tmp_path,
+            signed=_swap("cited", signed),
+            base=_swap("cited", "amount"),
+            new=(*_swap("cited", "amount-changed"), "other"),
+        )
+        ((label, reason),) = _named(self._issues()).items()
+        assert label == MANIFEST
+        assert reason.startswith(
+            f"context-changed: {CITED} resolves differently in the two releases; "
+            f"{SuccessorRefusal.TEXT_DIFFERS.value}: "
+        )
+        assert self.report["refused"] == {MANIFEST: "context-changed"}
 
     def test_a_manifest_that_names_the_base_pin_is_not_named(self, tmp_path):
         new = _swap("imported", "imported2")

@@ -668,7 +668,8 @@ def rulemaking_explicit_output_required_message(
 _CLAUDE_DEFAULT_TIMEOUT_SECONDS = 1800
 _CODEX_DEFAULT_TIMEOUT_SECONDS = 600
 _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
-# Source length from which Codex gets the long wall and idle limits. Codex
+# Length of the source text plus the review findings from which Codex gets the
+# long wall and idle limits. Codex
 # `exec --json` emits no event while the model writes its final answer (the
 # answer arrives as one `agent_message` when it is complete), so the whole
 # answer must fit inside the idle limit. Evidence (900 successful Codex encodes
@@ -681,7 +682,12 @@ _CODEX_DEFAULT_IDLE_TIMEOUT_SECONDS = 300
 # was 12,268 tokens (source 2,812 characters). 7 CFR 273.1 (13,770
 # characters, predicted about 31,000 tokens or about 690 s) was stopped twice
 # by the 300 s idle limit while the model wrote its answer (2026-12-01).
-_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 4_000
+# The threshold was 4,000 first. Stored attempts of the same model, 2026-11-29 to
+# 2026-12-31: of 676 with 2,500 to 3,999 source characters 32 lost the first call to
+# the 300 s limit and 7 of them the second too; of 7,813 shorter ones 10 lost the
+# first; of 55 longer ones, with 900 s, none did, and 19 answered after more than
+# 330 s. The findings count as a precaution: no stored attempt shows their effect.
+_CODEX_LONG_SOURCE_CHAR_THRESHOLD = 2_500
 _CODEX_LONG_SOURCE_TIMEOUT_SECONDS = 1800
 _CODEX_LONG_SOURCE_IDLE_TIMEOUT_SECONDS = 900
 _EVAL_CASE_DEFAULT_TIMEOUT_SECONDS = 3600
@@ -22458,13 +22464,25 @@ def _link_codex_login(source_home: Path, codex_home: Path) -> None:
 
 
 def _codex_prompt_timeouts(workspace: EvalWorkspace) -> tuple[int, int]:
-    """Return wall and idle timeouts for a Codex eval workspace."""
-    try:
-        source_length = len(workspace.source_text_file.read_text())
-    except OSError:
-        source_length = 0
+    """Return wall and idle timeouts for a Codex eval workspace.
+
+    The source text and the review findings together decide. Codex reports no
+    event while the model writes its answer.
+    """
+    prompted_length = 0
+    for path in (
+        workspace.source_text_file,
+        *(
+            workspace.root / findings.workspace_path
+            for findings in workspace.review_findings_files
+        ),
+    ):
+        try:
+            prompted_length += len(path.read_text())
+        except OSError:
+            continue
     policy = _codex_timeout_policy()
-    if source_length >= _CODEX_LONG_SOURCE_CHAR_THRESHOLD:
+    if prompted_length >= _CODEX_LONG_SOURCE_CHAR_THRESHOLD:
         selected = policy["long_source"]
     else:
         selected = policy["short_source"]

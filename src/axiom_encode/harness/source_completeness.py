@@ -205,6 +205,7 @@ from .dated_poverty_share import (
     without_slash_dates,
 )
 from .physical_allowance_conditions import read_physical_allowance_condition
+from .printed_formula_lines import worded_formula
 from .printed_product import row_count_advice
 from .same_case_execution import SameCaseEvidence, formula_witnesses
 from .signed_condition_paths import signed_granting_paths
@@ -4176,10 +4177,11 @@ _US_CORPUS_CITATION_PATH = re.compile(r"us(?:-[a-z0-9]+)?/", flags=re.IGNORECASE
 # title number: `[42 U.S.C. 301 et seq., 401 et seq., ...]`. The continuation
 # numbers locate other statutes; they are not operative amounts to encode.
 # Require the bracket, U.S.C. marker, and repeated `et seq.` syntax so a nearby
-# substantive number remains subject to numeric recall.
+# substantive number remains subject to numeric recall. An `and` or `or` may
+# stand behind a comma of the list: `..., or 1381 et seq.]`.
 _BRACKETED_USC_ET_SEQ_CITATION_LIST = re.compile(
     r"\[\s*\d+\s+U\.?\s*S\.?\s*C\.?\s+\d+[a-z]?\s+et\s+seq\."
-    r"(?:\s*,\s*\d+[a-z]?\s+et\s+seq\.)+\s*\]",
+    r"(?:\s*,\s*(?:(?:and|or)\s+)?\d+[a-z]?\s+et\s+seq\.)+\s*\]",
     flags=re.IGNORECASE,
 )
 # US state eligibility manuals cite administrative-code sections such as
@@ -42681,8 +42683,15 @@ def _formula_has_printed_arithmetic_shape(
     refused. Where it demanded nothing, a name that states no
     printed name may stand for any that is left, as before, and a table lookup
     counts as its operand.
+
+    A clause whose formula stands on a line of its own (`printed_formula_lines`) asks
+    for the shape of that whole line.
     """
 
+    if (worded := worded_formula(raw_text, source_text)) is not None:
+        return _formula_arithmetic_topology(
+            worded, environment={}
+        ) == _formula_arithmetic_topology(formula, environment=environment)
     printed = _whole_printed_formula(printed_text)
     topology = _explicit_source_arithmetic_topology(printed_text)
     # A reference that the cleaning took out of the formula may be part of a name.

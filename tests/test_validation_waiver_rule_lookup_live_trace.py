@@ -40,6 +40,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from axiom_encode import cli
+from axiom_encode.harness.paragraph_replacements import PARAGRAPH_REPLACEMENTS
 from axiom_encode.harness.validator_pipeline import _rulespec_resolution_cache_scope
 from axiom_encode.repo_routing import _rulespec_routing_cache_scope
 from axiom_encode.validation_waiver_scope import _ReadSets
@@ -169,6 +170,9 @@ def _unexplained(root: Path, module: str, opens) -> list[tuple[str, list[str]]]:
             continue
         if path.parts[0] == "programs":
             # A change under `programs/` forces the full audit.
+            continue
+        if opened == PARAGRAPH_REPLACEMENTS:
+            # So does a change of this list.
             continue
         scans = stack & _SCANS
         if not scans:
