@@ -4165,10 +4165,11 @@ _US_CORPUS_CITATION_PATH = re.compile(r"us(?:-[a-z0-9]+)?/", flags=re.IGNORECASE
 # title number: `[42 U.S.C. 301 et seq., 401 et seq., ...]`. The continuation
 # numbers locate other statutes; they are not operative amounts to encode.
 # Require the bracket, U.S.C. marker, and repeated `et seq.` syntax so a nearby
-# substantive number remains subject to numeric recall.
+# substantive number remains subject to numeric recall. An `and` or `or` may
+# stand behind a comma of the list: `..., or 1381 et seq.]`.
 _BRACKETED_USC_ET_SEQ_CITATION_LIST = re.compile(
     r"\[\s*\d+\s+U\.?\s*S\.?\s*C\.?\s+\d+[a-z]?\s+et\s+seq\."
-    r"(?:\s*,\s*\d+[a-z]?\s+et\s+seq\.)+\s*\]",
+    r"(?:\s*,\s*(?:(?:and|or)\s+)?\d+[a-z]?\s+et\s+seq\.)+\s*\]",
     flags=re.IGNORECASE,
 )
 # US state eligibility manuals cite administrative-code sections such as
