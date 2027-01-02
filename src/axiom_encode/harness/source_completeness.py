@@ -148,8 +148,10 @@ from axiom_encode.harness.publisher_history_notes import (
     as_at_start_issues,
 )
 from axiom_encode.harness.publisher_spans import (
+    NZ_INCOME_TAX_ACT,
     MarkedPart,
     PublisherSpans,
+    marked_nz_row,
     marked_outline,
 )
 from axiom_encode.harness.rate_as_amount import rate_as_amount_issues
@@ -3693,6 +3695,61 @@ def _nz_one_of_the_following_spans(
     return frozenset(places)
 
 
+_NZ_MARKED_SECTION = re.compile(
+    r"(?i:section)\s+(?:[A-Z]{2}\s+)?\d+[A-Z]*(?:\ufeff?\([A-Za-z0-9]+\))*"
+)
+_NZ_SECTION_TITLE = re.compile(
+    r"[ \t]*(?P<title>\(\s*+(?=[A-Z])"
+    r"(?!(?i:if|unless|other\s+than|except|including|but|as|to\s+the\s+extent|"
+    r"when|where|only|up\s+to|less|more|for|after)\b)"
+    r"(?:[^()]|\([^()]*\))+\))"
+)
+
+
+def _nz_section_title_spans(
+    marks: PublisherSpans | None,
+) -> tuple[tuple[int, int], ...]:
+    """Titles immediately following marked section references in the Income Tax Act."""
+
+    if (
+        not marks
+        or not marked_nz_row(marks.citation_path, marks)
+        or not marks.citation_path.startswith(NZ_INCOME_TAX_ACT)
+    ):
+        return ()
+    text = marks.body.strip()
+    labels = set(marks.labels)
+    return tuple(
+        title.span("title")
+        for start, end in marks.ranges
+        if (start, end) not in labels
+        and _NZ_MARKED_SECTION.fullmatch(text, start, end)
+        and (title := _NZ_SECTION_TITLE.match(text, end))
+    )
+
+
+def _without_nz_section_titles(
+    branch: SourceStructureBranch, marks: PublisherSpans | None
+) -> SourceStructureBranch:
+    """Blank only the title at its printed position, preserving branch offsets."""
+
+    spans = _nz_section_title_spans(marks)
+    if not spans:
+        return branch
+    body = marks.body.strip()
+    local = [
+        (start - branch.start, end - branch.start)
+        for start, end in spans
+        if branch.start <= start < end <= branch.end
+        and branch.text.startswith(body[start:end], start - branch.start)
+    ]
+    return (
+        replace(branch, text=_mask_numeric_spans(branch.text, local))
+        if local
+        else branch
+    )
+
+
 # How often `_publisher_recall_view` may read one body. A reading shows one more
 # place of a percentage, week or year value whose earlier places are excused.
 _PUBLISHER_RECALL_READINGS = 12
@@ -3720,9 +3777,10 @@ def _publisher_recall_view(
     mask and the other recall masks). An occurrence is excused when
 
     - one mark other than a heading contains all of it;
-    - it is a label joined to the next line's word "An";
+    - it is a label joined to the next line's word "An", or a reference
+      number joined to "an" or "An" on the same or the next line;
     - it is the 1 in "1 of the following" introducing a marked list;
-    - it lies in a worked example;
+    - it lies in a worked example or the title of a marked Income Tax Act section;
     - it starts a temporal preface; or
     - it is, as a whole span, a reference that the New Zealand word lists or
       the subdivision reader find in the body, outside a reference's heading.
@@ -3739,6 +3797,7 @@ def _publisher_recall_view(
 
     corpus_citation_path = publisher_spans.citation_path
     list_digits = _nz_one_of_the_following_spans(publisher_spans)
+    title_spans = _nz_section_title_spans(publisher_spans)
     example_spans = nz_example_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
@@ -3759,6 +3818,8 @@ def _publisher_recall_view(
             publisher_spans.covers(*span)
             or publisher_spans.is_label_read_with_an(source_text, *span)
             or span in list_digits
+            or publisher_spans.is_reference_read_with_an(source_text, *span)
+            or _in_example_span(span, title_spans)
             or _in_example_span(span, example_spans)
             or _temporal_occurrence_is_recall_exempt_preface(occurrence, source_text)
             or span in reference_spans
@@ -4012,9 +4073,9 @@ def complete_source_numeric_recall_occurrences(
 
     ``publisher_spans``, when given for exactly this New Zealand unit and
     stored body, selects `_publisher_recall_view` instead: the raw body's
-    numbers less what the marks and the text evidence for references, worked
-    examples and prefaces excuse. `analyze_complete_source_unit` demands the
-    same occurrences, except that it takes no ``exempt_source_spans``. Without
+    numbers less what the marks and text evidence for references, examples
+    and prefaces excuse. With at least one mark, reviewed number entries
+    and cited Income Tax Act titles can also excuse occurrences. Without
     marks this function demands the numbers of a worked example, and
     `analyze_complete_source_unit` does not.
     """
@@ -4026,6 +4087,7 @@ def complete_source_numeric_recall_occurrences(
         for start, end in exempt_source_spans
         for position in range(start, end)
     }
+    reviewed = reviewed_readings.number_discharges(corpus_citation_path, source_text)
     if publisher_spans is not None and publisher_spans.matches(
         corpus_citation_path, authoritative_source_text
     ):
@@ -4038,20 +4100,23 @@ def complete_source_numeric_recall_occurrences(
                 for item in kept
                 if not all(i in exempt for i in range(item.start, item.end))
             )
-        if discharge_records is not None:
-            discharge_records.extend(
-                digit_joiner_records(source_text, (item.span for item in kept))
-            )
-        return kept
+        if not marked_nz_row(corpus_citation_path, publisher_spans, text=source_text):
+            reviewed = ()
+        return _counted_source_occurrences(
+            source_text, kept, reviewed, [], discharge_records
+        )
     structural = _us_structural_locator_positions(
         source_text, corpus_citation_path=corpus_citation_path
     )
     nz_discharges = _nz_numeric_recall_discharge_spans(
         source_text, corpus_citation_path=corpus_citation_path
     )
-    label_discharges = structural_label_discharges(
-        source_text, corpus_citation_path=corpus_citation_path
-    ) + reviewed_readings.number_discharges(corpus_citation_path, source_text)
+    label_discharges = (
+        structural_label_discharges(
+            source_text, corpus_citation_path=corpus_citation_path
+        )
+        + reviewed
+    )
     if rulespec_content is not None:
         label_discharges = (
             label_discharges
@@ -4136,14 +4201,31 @@ def complete_source_numeric_recall_occurrences(
         ):
             continue
         added.append(occurrence)
-    if nz_discharges or label_discharges:
-        # Use the original kept inventory above when deciding whether an
-        # overlapping recall occurrence would have been added.
+    # Decide overlaps against the original kept inventory before discharging it.
+    if nz_discharges:
+        kept = tuple(
+            item for item in kept if (item.start, item.end) not in nz_discharges
+        )
+    return _counted_source_occurrences(
+        source_text, kept, label_discharges, applied, discharge_records
+    ) + tuple(added)
+
+
+def _counted_source_occurrences(
+    source_text: str,
+    kept: tuple[NumericOccurrenceLike, ...],
+    label_discharges: Sequence[StructuralLabelDischarge],
+    applied: list[StructuralLabelDischarge],
+    discharge_records: list[dict[str, Any]] | None,
+) -> tuple[NumericOccurrenceLike, ...]:
+    """Remove whole occurrences and record each applied discharge once."""
+
+    if label_discharges:
         undischarged = []
         for occurrence in kept:
-            if (occurrence.start, occurrence.end) in nz_discharges:
-                continue
-            discharge = discharge_covering(label_discharges, occurrence.span)
+            discharge = discharge_covering(
+                label_discharges, (occurrence.start, occurrence.end)
+            )
             if discharge is not None:
                 applied.append(discharge)
                 continue
@@ -4157,7 +4239,7 @@ def complete_source_numeric_recall_occurrences(
         discharge_records.extend(
             digit_joiner_records(source_text, (item.span for item in kept))
         )
-    return kept + tuple(added)
+    return kept
 
 
 _US_CORPUS_CITATION_PATH = re.compile(r"us(?:-[a-z0-9]+)?/", flags=re.IGNORECASE)
@@ -11825,6 +11907,7 @@ def _analyze_rulespec_payload(
             application_heading = publisher_spans.application_heading()
     control_branches = _source_control_branches(
         source_text,
+        publisher_spans=publisher_spans,
         raw_source_text=raw_source_text,
         branches=branches,
         active_branches=active_branches,
@@ -12046,6 +12129,7 @@ def _analyze_rulespec_payload(
         reading_failures,
         imported_export_bindings,
         extract_numeric_occurrences,
+        publisher_spans=publisher_spans,
     )
     # A condition that other modules decide says nothing about a formula.
     if any(
@@ -34822,6 +34906,7 @@ def _companion_test_issues(
     )
     boundary_obligations = _source_boundary_obligations(
         boundary_branches,
+        publisher_spans=publisher_spans,
         narrative_formula_branches=formula_branches,
         extract_numeric_occurrences=extract_numeric_occurrences,
         source_text=source_text,
@@ -34836,6 +34921,7 @@ def _companion_test_issues(
     # comparator's direction and inclusivity.
     conjoined_thresholds = _source_conjoined_threshold_obligations(
         boundary_branches,
+        publisher_spans=publisher_spans,
         branches=branches,
         existing=boundary_obligations,
         extract_numeric_occurrences=extract_numeric_occurrences,
@@ -35339,7 +35425,9 @@ def _companion_test_issues(
             and branch not in child_exception_branches
             and branch not in retirement_exception_branches
             and branch not in reserved_signed_branches
-            and reviewed_readings.needs_pair(branch, source_text, readings)
+            and reviewed_readings.needs_pair(
+                branch, source_text, readings, publisher_spans=publisher_spans
+            )
         )
         list_feedback: dict[SourceStructureBranch, str] = {}
         unpaired_branches: set[SourceStructureBranch] = set()
@@ -37061,6 +37149,7 @@ def _formula_clause_states_substantive_operation(clause: str) -> bool:
 def _source_control_branches(
     source_text: str,
     *,
+    publisher_spans: PublisherSpans | None = None,
     branches: Sequence[SourceStructureBranch],
     active_branches: Sequence[SourceStructureBranch],
     deferred_paths: set[tuple[str, ...]],
@@ -37093,6 +37182,7 @@ def _source_control_branches(
         branch
         for branch, boundary in _source_boundary_obligations(
             boundary_branches,
+            publisher_spans=publisher_spans,
             narrative_formula_branches=formula_branches,
             extract_numeric_occurrences=extract_numeric_occurrences,
             source_text=source_text,
@@ -39294,6 +39384,7 @@ def _formula_branch_computation_occurrences(
     interval: _NumericInterval | None,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> tuple[NumericOccurrenceLike, ...]:
+    branch = _without_nz_section_titles(branch, branch.publisher_spans)
     # The first label of the list can lie beyond the end of the clause.
     list_digits = (
         (start - branch.start, end - branch.start)
@@ -41833,18 +41924,39 @@ def _formula_execution_matches_source_branch(
             operation_text,
         ):
             return False
+    nz = marked_nz_row(corpus_citation_path, branch.publisher_spans, text=source_text)
+    printed_text = _without_manual_typography_operators(
+        authoritative_numeric_recall_text(
+            _without_proven_running_header_line(operation_text)
+        )
+    )
     if not _formula_has_printed_arithmetic_shape(
         operative_leaf,
         binding_environment,
-        printed_text=_without_manual_typography_operators(
-            authoritative_numeric_recall_text(
-                _without_proven_running_header_line(operation_text)
-            )
-        ),
+        printed_text=printed_text,
         raw_text=operation_text,
         source_text=source_text or operation_text,
+        nz=nz,
     ):
         return False
+    # Grounding reads the word “zero” too. In “b is,— i if ..., zero;”
+    # it is a result for b. The calculation uses b itself.
+    # Only its exact position in this reading can leave the operand check.
+    if (
+        nz
+        and printed_text == branch.text
+        and "zero" in printed_text
+        and (division := _nz_printed_division(printed_text))
+        and division.conditional_zero is not None
+        and _whole_printed_formula(printed_text) is None
+    ):
+        numeric_branch = replace(
+            numeric_branch,
+            structural_numeric_spans=(
+                *numeric_branch.structural_numeric_spans,
+                division.conditional_zero,
+            ),
+        )
     artifact_operations = _formula_ast_operation_kinds(
         operative_leaf,
         environment=execution_environment,
@@ -42152,16 +42264,61 @@ def _formula_operation_kinds(text: str) -> set[str]:
     return operations
 
 
+_NZ_LETTER_DEFINITION = re.compile(
+    r"(?P<letter>[A-Za-z])\s+(?:is|means)(?P<list>,[ \t]*—\s+i)?\s+"
+    r"(?P<meaning>[^\s;][^;\r\n]*)(?:[;\r\n]\s*|\Z)"
+)
+
+
+@dataclass(frozen=True)
+class _NZPrintedDivision:
+    expression: str
+    conditional_zero: tuple[int, int] | None = None
+
+
+@functools.lru_cache(maxsize=4096)
+def _nz_printed_division(text: str) -> _NZPrintedDivision | None:
+    """Read a complete expression, optionally followed by its own definitions."""
+
+    if "÷" not in text:
+        return None
+    divided = _largest_source_arithmetic_expression(text.replace("÷", "/"))
+    if divided is None:
+        return None
+    _, start, end, expression = divided
+    lead, tail = text[:start], text[end:]
+    if "÷" not in text[start:end] or (
+        lead.strip() and not re.search(r"\bformula[ \t]*[:—][ \t]*\r?\n[ \t]*\Z", lead)
+    ):
+        return None
+    if re.fullmatch(r"\s*[.;]?\s*", tail):
+        return _NZPrintedDivision(expression)
+    where = re.match(r"\s+where[ \t]*[—:]?\s+(?=\S)", tail)
+    if not where:
+        return None
+    # The clause can end at the first semicolon of an “is,— / i” list.
+    # Every definition here must belong to the expression. The remaining
+    # letters may be defined in later clauses.
+    letters = set(re.findall(r"\b[A-Za-z]\b", expression))
+    position = end + where.end()
+    conditional_zero = None
+    while position < len(text):
+        definition = _NZ_LETTER_DEFINITION.match(text, position)
+        if not definition or definition["letter"] not in letters:
+            return None
+        letters.remove(definition["letter"])
+        position = definition.end()
+        if definition["list"] and position == len(text):
+            meaning = definition["meaning"]
+            if meaning.startswith("if ") and meaning.endswith(", zero"):
+                stop = definition.end("meaning")
+                conditional_zero = (stop - len("zero"), stop)
+    return _NZPrintedDivision(expression, conditional_zero)
+
+
 @functools.lru_cache(maxsize=4096)
 def _explicit_source_arithmetic_topology(text: str) -> Any | None:
-    """Parse the largest complete symbolic expression, including grouping.
-
-    The scan is quadratic in the number of arithmetic tokens (every token pair
-    is sliced, normalized, and parsed), and source-unit branch texts repeat
-    heavily across rules: one module validation made 12,036 calls over 367
-    distinct texts. Memoization is sound because the function is pure and its
-    result is a nested tuple of immutable scalars that callers only compare.
-    """
+    """Parse the largest complete symbolic expression, including grouping."""
 
     largest = _largest_source_arithmetic_expression(text)
     if largest is None:
@@ -42626,40 +42783,41 @@ def _formula_has_printed_arithmetic_shape(
     printed_text: str,
     raw_text: str,
     source_text: str,
+    nz: bool = False,
 ) -> bool:
     """Compare a formula with the arithmetic that the source prints.
 
-    A formula that only ``_whole_printed_formula`` reads whole must equal the
-    printed one as an algebraic identity, so the order of factors is free. In any
-    other text the older reader's piece decides, even when it is a fragment: the
-    other checks compare the kinds of operation and not the steps, so without a
-    shape they would pass an extra "* 2".
-
-    Where the older reader demanded a fragment, no right formula passed, so the
-    new demand is strict: each name of the rule must state its printed name, a
-    named constant needs its value in the source, and a rounded formula stays
-    refused. Where it demanded nothing, a name that states no
-    printed name may stand for any that is left, as before, and a table lookup
-    counts as its operand.
+    A whole printed formula must match as an algebraic identity. Its names
+    and constants need exact bindings when the symbolic reader also finds
+    arithmetic. A New Zealand division read only by the fallback must also
+    match as an identity, but its letters need no matching rule names.
     """
 
     printed = _whole_printed_formula(printed_text)
-    topology = _explicit_source_arithmetic_topology(printed_text)
-    # A reference that the cleaning took out of the formula may be part of a name.
-    if printed is None or printed.printed not in raw_text:
-        return topology is None or topology == _formula_arithmetic_topology(
-            formula, environment=environment
-        )
-    strict = topology is not None
+    if printed is None and nz and (division := _nz_printed_division(printed_text)):
+        expression_text = division.expression
+        strict = False
+        stated = {}
+    else:
+        topology = _explicit_source_arithmetic_topology(printed_text)
+        # A reference that the cleaning took out of the formula may be part of a name.
+        if printed is None or printed.printed not in raw_text:
+            return topology is None or topology == _formula_arithmetic_topology(
+                formula, environment=environment
+            )
+        expression_text = printed.expression
+        strict = topology is not None
+        # Only a whole source can state values. Other text may give a second
+        # value for some cases.
+        whole = _whole_printed_formula(source_text)
+        stated = dict(whole.values) if whole else {}
     try:
         rule = ast.parse(formula.strip(), mode="eval").body
     except SyntaxError:
         return False
-    # The older check never passed a formula here, with or without rounding.
     if not strict:
         rule = _unwrap_formula_result_wrapper(rule)
-        # The text prints no index, so a lookup counts as its operand. Which row of
-        # a table is which operand isn't certain: then nothing is asked, as before.
+        # The text prints no index, so a lookup counts as its operand.
         tables = [
             node.value.id
             for node in ast.walk(rule)
@@ -42670,11 +42828,7 @@ def _formula_has_printed_arithmetic_shape(
         if any(names[table] > 1 for table in tables):
             return True
 
-    expression = ast.parse(printed.expression, mode="eval").body
-    # Values count only when the whole source is this formula and definitions:
-    # other text can give a second value for some cases.
-    whole = _whole_printed_formula(source_text)
-    stated = dict(whole.values) if whole else {}
+    expression = ast.parse(expression_text, mode="eval").body
     printed_names = {n.id for n in ast.walk(expression) if isinstance(n, ast.Name)}
     numbers = {
         float(n.value) for n in ast.walk(expression) if isinstance(n, ast.Constant)
@@ -42685,7 +42839,7 @@ def _formula_has_printed_arithmetic_shape(
         for name in used
         if _rulespec_runtime_decimal(environment.get(name)) is not None
     }
-    links = _linked_printed_names(printed_names, used)
+    links = _linked_printed_names(printed_names, used) if printed else {}
 
     places = {name: _arithmetic_symbol("name", name) for name in printed_names}
     bound: dict[str, int] = {}
@@ -48413,6 +48567,7 @@ def _formula_branch_interval(
     *,
     extract_numeric_occurrences: NumericOccurrenceExtractor,
 ) -> _NumericInterval | None:
+    branch = _without_nz_section_titles(branch, branch.publisher_spans)
     first_line = branch.text.splitlines()[0] if branch.text.splitlines() else ""
     range_text = authoritative_numeric_recall_text(first_line)
     return _formula_interval_from_text(
@@ -61310,6 +61465,7 @@ def _balanced_call_operands(text: str, function_name: str) -> Iterable[str]:
 def _source_boundary_obligations(
     branches: Sequence[SourceStructureBranch],
     *,
+    publisher_spans: PublisherSpans | None = None,
     narrative_formula_branches: Sequence[SourceStructureBranch] = (),
     extract_numeric_occurrences: NumericOccurrenceExtractor,
     source_text: str | None = None,
@@ -61395,6 +61551,7 @@ def _source_boundary_obligations(
             # A detached heading may describe the owning subsection's own
             # text. Inventory that threshold once, on its structural owner.
             continue
+        branch = _without_nz_section_titles(branch, publisher_spans)
         raw_direct_text = _source_branch_direct_text(branch, branches=branches)
         direct_text, source_map = recall_with_source_map(raw_direct_text)
         direct_inventory = tuple(extract_numeric_occurrences(direct_text))
@@ -61470,6 +61627,7 @@ def _source_boundary_obligations(
             continue
         # _formula_branch_interval inventories only the first physical line.
         # Use that same cleaned view while carrying its original positions.
+        branch = _without_nz_section_titles(branch, publisher_spans)
         raw_first_line = branch.text.splitlines()[0] if branch.text.splitlines() else ""
         range_text, source_map = recall_with_source_map(raw_first_line)
         interval = _formula_interval_from_text(
@@ -61624,6 +61782,7 @@ def _source_fragment_has_mixed_effect(fragment: str) -> bool:
 def _source_conjoined_threshold_obligations(
     boundary_branches: Sequence[SourceStructureBranch],
     *,
+    publisher_spans: PublisherSpans | None = None,
     branches: Sequence[SourceStructureBranch],
     existing: Sequence[tuple[SourceStructureBranch, NumericOccurrenceLike]],
     extract_numeric_occurrences: NumericOccurrenceExtractor,
@@ -61682,6 +61841,7 @@ def _source_conjoined_threshold_obligations(
         # Read the same text _source_boundary_obligations reads: it stops only
         # at a descendant that is itself a boundary branch, so an inactive
         # child's thresholds are inventoried on the active parent.
+        branch = _without_nz_section_titles(branch, publisher_spans)
         raw_direct_text = _source_branch_direct_text(branch, branches=boundary_branches)
         source_map = (
             _NumericRecallSourceMap(list(range(len(raw_direct_text))))
