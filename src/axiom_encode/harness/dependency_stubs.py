@@ -7,7 +7,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
 import yaml
 
@@ -48,15 +48,15 @@ class ResolvedDefinedTerm:
 
 @dataclass(frozen=True)
 class ResolvedCanonicalConcept:
-    """One high-confidence nearby canonical concept resolved from the corpus."""
+    """A defining file, with a #symbol and its metadata only for a unique fit."""
 
     term: str
     import_target: str
-    symbol: str
+    symbol: str | None
     citation: str
-    entity: str
-    period: str
-    dtype: str
+    entity: str | None
+    period: str | None
+    dtype: str | None
     label: str
     rulespec_file: Path
 
@@ -291,7 +291,7 @@ def resolve_canonical_concepts_from_text(
 ) -> list[ResolvedCanonicalConcept]:
     """Resolve high-confidence reusable legal concepts from nearby corpus files."""
     memoized = scan_cache_enabled()
-    index: dict[str, list[ResolvedCanonicalConcept]] = {}
+    index: dict[str, list[tuple[Path, _ConceptFileFacts]]] = {}
     with _checkout_identity_memo_scope() if memoized else contextlib.nullcontext():
         validated_corpus_root = validate_rulespec_context_directory(
             corpus_root,
@@ -320,55 +320,28 @@ def resolve_canonical_concepts_from_text(
                 ):
                     continue
 
-                # The unmemoized calls stay in this function, exactly as they
-                # were before the memos, so the parse runs at the same stack
-                # depth and a deeply nested module raises ``RecursionError`` in
-                # the same cases with the memos on, off or absent.
-                candidate: Any = _UNMEMOIZED
-                if memoized:
-                    candidate = _build_canonical_concept_candidate_memoized(
-                        candidate_file,
-                        validated_corpus_root,
-                    )
-                if candidate is _UNMEMOIZED:
-                    candidate = _build_canonical_concept_candidate(
-                        candidate_file,
-                        validated_corpus_root,
-                    )
-                if candidate is None:
+                content = candidate_file.read_text()
+                if (
+                    memoized
+                    and "\\" not in content
+                    and not _MEANS_PATTERN.search(content)
+                ):
                     continue
+                facts = _read_concept_file_facts(content, memoized=memoized)
+                if facts.outputs is None:
+                    continue
+                for term in facts.terms:
+                    index.setdefault(term, []).append((candidate_file, facts))
 
-                terms: Sequence[str] | None = None
-                if memoized:
-                    terms = _embedded_source_concept_terms_memoized(
-                        candidate_file.read_text()
-                    )
-                if terms is None:
-                    terms = _extract_defined_concept_terms_from_source(
-                        _extract_embedded_source_text(candidate_file.read_text())
-                    )
-                for term in terms:
-                    index.setdefault(term, []).append(
-                        _with_concept_term(candidate, term)
-                    )
-
-    resolved: list[ResolvedCanonicalConcept] = []
-    seen_targets: set[tuple[str, str]] = set()
-
-    for term, candidates in index.items():
-        if len(candidates) != 1:
-            continue
-        if not _source_text_mentions_term(text, term):
-            continue
-
-        candidate = candidates[0]
-        key = (candidate.import_target, candidate.symbol)
-        if key in seen_targets:
-            continue
-        seen_targets.add(key)
-        resolved.append(candidate)
-
-    return resolved
+        resolved: list[ResolvedCanonicalConcept] = []
+        for term, candidates in index.items():
+            if len(candidates) != 1 or not _source_text_mentions_term(text, term):
+                continue
+            path, facts = candidates[0]
+            resolved.append(
+                _resolve_concept_term(term, path, validated_corpus_root, facts)
+            )
+        return resolved
 
 
 def find_registered_stub_specs(
@@ -626,19 +599,6 @@ def _corpus_kind_and_rest(parts: tuple[str, ...]) -> tuple[str, tuple[str, ...]]
     return "policy", parts
 
 
-def _extract_embedded_source_text(content: str) -> str:
-    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-        payload = yaml.safe_load(content)
-        if isinstance(payload, dict):
-            module = payload.get("module")
-            if isinstance(module, dict):
-                summary = module.get("summary")
-                if isinstance(summary, str) and summary.strip():
-                    return summary.strip()
-    match = _EMBEDDED_SOURCE_PATTERN.match(content)
-    return match.group(1).strip() if match else ""
-
-
 def _extract_defined_concept_terms_from_source(source_text: str) -> list[str]:
     terms: list[str] = []
     for match in _QUOTED_DEFINITION_PATTERN.finditer(source_text):
@@ -681,86 +641,46 @@ def _source_text_mentions_term(source_text: str, term: str) -> bool:
     )
 
 
-def _build_canonical_concept_candidate(
-    candidate_file: Path,
-    corpus_root: Path,
-) -> ResolvedCanonicalConcept | None:
-    content = candidate_file.read_text()
-    source_text = _extract_embedded_source_text(content)
-    if not source_text:
-        return None
-
-    metadata = _extract_principal_symbol_metadata(content)
-    if metadata is None:
-        return None
-
-    return _canonical_concept_candidate_for_path(
-        candidate_file,
-        corpus_root,
-        source_text=source_text,
-        metadata=metadata,
-    )
-
-
-def _canonical_concept_candidate_for_path(
-    candidate_file: Path,
-    corpus_root: Path,
-    *,
-    source_text: str,
-    metadata: tuple[str, str, str, str],
-) -> ResolvedCanonicalConcept | None:
-    symbol, entity, period, dtype = metadata
-    try:
-        relative = candidate_file.resolve().relative_to(corpus_root.resolve())
-    except ValueError:
-        return None
-
-    if not relative.parts or relative.parts[0] not in RULESPEC_ATOMIC_MODULE_ROOTS:
-        return None
-
-    citation = _first_nonempty_line(source_text) or relative.as_posix()
-    import_base = relative.with_suffix("").as_posix()
-    repo_name = canonical_rulespec_repo_name(candidate_file)
-    if repo_name and len(repo_name) > len("rulespec-"):
-        import_base = f"{repo_name.removeprefix('rulespec-')}:{import_base}"
-    return ResolvedCanonicalConcept(
-        term="",
-        import_target=f"{import_base}#{symbol}",
-        symbol=symbol,
-        citation=citation,
-        entity=entity,
-        period=period,
-        dtype=dtype,
-        label="",
-        rulespec_file=candidate_file,
-    )
+@dataclass(frozen=True)
+class _ConceptOutput:
+    name: str
+    entity: str
+    period: str
+    dtype: str
+    description: str
 
 
 @dataclass(frozen=True)
 class _ConceptFileFacts:
-    """Text-only facts of one module, equal to the unmemoized helpers' results."""
+    """Only malformed documents lack an output list. A valid list can be empty."""
 
     source_text: str
-    principal: tuple[str, str, str, str] | None
+    outputs: tuple[_ConceptOutput, ...] | None
     terms: tuple[str, ...]
 
 
 _CONCEPT_FILE_FACTS = "canonical-concept-file-facts"
 
-# Returned by a memoized helper that has no value for this text.
-_UNMEMOIZED = object()
+
+def _read_concept_file_facts(content: str, *, memoized: bool) -> _ConceptFileFacts:
+    if memoized:
+        facts = _concept_file_facts(content)
+        if facts is not None:
+            return facts
+    return _compute_concept_file_facts(content, _parse_concept_module(content))
+
+
+def _parse_concept_module(content: str) -> ParseOutcome:
+    # Keep safe_load two frames below the resolver, including on memo fallback.
+    # Changing the depth changes which nested modules raise RecursionError.
+    try:
+        return ParseOutcome(yaml.safe_load(content), None)
+    except (yaml.YAMLError, TypeError, ValueError) as exc:
+        return ParseOutcome(None, exc)
 
 
 def _concept_file_facts(content: str) -> _ConceptFileFacts | None:
-    """Return the module's text facts, or ``None`` to run the helpers instead.
-
-    One parse serves both the embedded-source and the principal-symbol reads
-    (and the other registered scans; see ``axiom_encode.scan_memo``). ``None``
-    means the memos are off or some step raised an exception that the helpers
-    do not suppress; nothing is memoized and the caller runs the original
-    helpers, which raise it again from the same place.
-    """
-
+    """Return cached text facts, or None to parse at the original stack depth."""
     try:
         return text_facts(content, _CONCEPT_FILE_FACTS)
     except TextFactsUnavailable:
@@ -771,23 +691,14 @@ def _compute_concept_file_facts(
     content: str,
     outcome: ParseOutcome,
 ) -> _ConceptFileFacts:
-    """The helpers' results for one text, from one parse outcome.
-
-    ``_extract_embedded_source_text`` and ``_extract_principal_symbol_metadata``
-    both suppress ``yaml.YAMLError``, ``TypeError`` and ``ValueError`` from the
-    parse; any other parse error is re-raised so that no value is memoized.
-    """
-
-    parsed = outcome.error is None
-    if not parsed and not isinstance(
+    """Extract the same immutable facts from either parser's result."""
+    if outcome.error is not None and not isinstance(
         outcome.error, (yaml.YAMLError, TypeError, ValueError)
     ):
-        raise outcome.error  # type: ignore[misc]
+        raise outcome.error
     payload = outcome.payload
-
-    # ``_extract_embedded_source_text``
     source_text = ""
-    if parsed and isinstance(payload, dict):
+    if isinstance(payload, dict):
         module = payload.get("module")
         if isinstance(module, dict):
             summary = module.get("summary")
@@ -797,9 +708,9 @@ def _compute_concept_file_facts(
         match = _EMBEDDED_SOURCE_PATTERN.match(content)
         source_text = match.group(1).strip() if match else ""
 
-    # ``_extract_principal_symbol_metadata``
-    principal: tuple[str, str, str, str] | None = None
-    if parsed and isinstance(payload, dict) and isinstance(payload.get("rules"), list):
+    terms = tuple(_extract_defined_concept_terms_from_source(source_text))
+    outputs: list[_ConceptOutput] = []
+    if terms and isinstance(payload, dict) and isinstance(payload.get("rules"), list):
         for rule in payload["rules"]:
             if not isinstance(rule, dict):
                 continue
@@ -808,76 +719,25 @@ def _compute_concept_file_facts(
             period = str(rule.get("period") or "").strip()
             dtype = str(rule.get("dtype") or "").strip()
             if name and entity and period and dtype:
-                principal = (name, entity, period, dtype)
+                description = rule.get("description")
+                outputs.append(
+                    _ConceptOutput(
+                        name,
+                        entity,
+                        period,
+                        dtype,
+                        description if isinstance(description, str) else "",
+                    )
+                )
 
     return _ConceptFileFacts(
         source_text=source_text,
-        principal=principal,
-        terms=tuple(_extract_defined_concept_terms_from_source(source_text)),
+        outputs=tuple(outputs) if isinstance(payload, dict) else None,
+        terms=terms,
     )
 
 
 register_text_facts(_CONCEPT_FILE_FACTS, _compute_concept_file_facts)
-
-
-def _embedded_source_concept_terms_memoized(content: str) -> Sequence[str] | None:
-    """Return the memoized terms; ``None`` means the caller runs the helpers."""
-
-    facts = _concept_file_facts(content)
-    if facts is None:
-        return None
-    return facts.terms
-
-
-def _build_canonical_concept_candidate_memoized(
-    candidate_file: Path,
-    corpus_root: Path,
-) -> Any:
-    """``_build_canonical_concept_candidate`` with the text facts memoized.
-
-    Everything that depends on the path (containment, the import base, the
-    repository name) is computed on every call, as the original does.
-    Returns ``_UNMEMOIZED`` when there are no text facts; the scan then calls
-    ``_build_canonical_concept_candidate`` itself.
-    """
-
-    content = candidate_file.read_text()
-    if "\\" not in content and not _MEANS_PATTERN.search(content):
-        return None
-    facts = _concept_file_facts(content)
-    if facts is None:
-        return _UNMEMOIZED
-    if not facts.source_text:
-        return None
-    if facts.principal is None:
-        return None
-    return _canonical_concept_candidate_for_path(
-        candidate_file,
-        corpus_root,
-        source_text=facts.source_text,
-        metadata=facts.principal,
-    )
-
-
-def _extract_principal_symbol_metadata(
-    content: str,
-) -> tuple[str, str, str, str] | None:
-    with contextlib.suppress(yaml.YAMLError, TypeError, ValueError):
-        payload = yaml.safe_load(content)
-        if not isinstance(payload, dict) or not isinstance(payload.get("rules"), list):
-            return None
-        principal: tuple[str, str, str, str] | None = None
-        for rule in payload["rules"]:
-            if not isinstance(rule, dict):
-                continue
-            name = str(rule.get("name") or "").strip()
-            entity = str(rule.get("entity") or "").strip()
-            period = str(rule.get("period") or "").strip()
-            dtype = str(rule.get("dtype") or "").strip()
-            if name and entity and period and dtype:
-                principal = (name, entity, period, dtype)
-        return principal
-    return None
 
 
 def _first_nonempty_line(text: str) -> str | None:
@@ -888,20 +748,125 @@ def _first_nonempty_line(text: str) -> str | None:
     return None
 
 
-def _with_concept_term(
-    candidate: ResolvedCanonicalConcept,
-    term: str,
+# A prefix must be a known scope. Accepting an arbitrary leading word would,
+# for example, turn adjusted_net_capital_gain into a second net_capital_gain.
+_PROGRAM_PREFIXES = frozenset(
+    {
+        "chip",
+        "ctc",
+        "eitc",
+        "food_excise",
+        "liheap",
+        "medicaid",
+        "medicare",
+        "niit",
+        "snap",
+        "social_security",
+        "ssdi",
+        "ssi",
+        "tanf",
+        "wic",
+    }
+)
+
+
+def _concept_words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def _plural(word: str) -> str:
+    if word == "child":
+        return "children"
+    if re.search(r"[^aeiou]y$", word):
+        return word[:-1] + "ies"
+    if word.endswith(("s", "x", "z", "ch", "sh")):
+        return word + "es"
+    return word + "s"
+
+
+def _concept_prefix(prefix: str, jurisdiction: str) -> bool:
+    if not prefix or prefix in _PROGRAM_PREFIXES:
+        return True
+    codes = _concept_words(jurisdiction)
+    for scope in {*codes, "_".join(codes)}:
+        if prefix == scope or (
+            prefix.startswith(scope + "_")
+            and prefix.removeprefix(scope + "_") in _PROGRAM_PREFIXES
+        ):
+            return True
+    return False
+
+
+def _description_states_term(description: str, words: list[str]) -> bool:
+    # Require a boundary that ends the subject. "Income tax" and "income for
+    # subpart B only" both start with "income" but state different concepts.
+    if not description:
+        return False
+    phrase = r"[\s,_‐‑–-]+".join(map(re.escape, words))
+    subject = rf'["“]?{phrase}["”]?'
+    text = " ".join(description.casefold().split())
+    return bool(
+        re.match(
+            rf"(?:(?:defines|definition of) )?(?:the )?(?:term )?{subject}"
+            r"(?:$|[.:,]| (?:is|are|means|equals|under|as defined|as determined)\b)",
+            text,
+        )
+        or re.search(rf"\bthe term {subject} (?:means|is defined as)\b", text)
+    )
+
+
+def _matching_concept_output(
+    term: str, outputs: tuple[_ConceptOutput, ...], jurisdiction: str
+) -> _ConceptOutput | None:
+    """A unique whole name or defining description, never a positional guess."""
+    words = _concept_words(term)
+    if not words:
+        return None
+    term_name = "_".join(words)
+    match = None
+    for output in outputs:
+        name = _concept_words(output.name)
+        if name and (name[-1] == _plural(words[-1]) or _plural(name[-1]) == words[-1]):
+            name[-1] = words[-1]
+        # A description can explain an opaque name. When the name already
+        # contains the term, a qualifier or transformation disqualifies it.
+        prefix, found, suffix = ("_" + "_".join(name) + "_").partition(f"_{term_name}_")
+        if found:
+            if suffix or not _concept_prefix(prefix.lstrip("_"), jurisdiction):
+                continue
+        elif not _description_states_term(output.description, words):
+            continue
+        if match is not None:
+            return None
+        match = output
+    return match
+
+
+def _resolve_concept_term(
+    term: str, path: Path, root: Path, facts: _ConceptFileFacts
 ) -> ResolvedCanonicalConcept:
+    relative = path.relative_to(root)
+    citation = _first_nonempty_line(facts.source_text) or relative.as_posix()
+    import_base = relative.with_suffix("").as_posix()
+    repo_name = canonical_rulespec_repo_name(path)
+    jurisdiction = repo_name.removeprefix("rulespec-") if repo_name else ""
+    if jurisdiction:
+        import_base = f"{jurisdiction}:{import_base}"
+
+    output = _matching_concept_output(term, facts.outputs or (), jurisdiction)
+    target = f"{import_base}#{output.name}" if output else import_base
     return ResolvedCanonicalConcept(
         term=term,
-        import_target=candidate.import_target,
-        symbol=candidate.symbol,
-        citation=candidate.citation,
-        entity=candidate.entity,
-        period=candidate.period,
-        dtype=candidate.dtype,
+        import_target=target,
+        symbol=output.name if output else None,
+        citation=citation,
+        entity=output.entity if output else None,
+        period=output.period if output else None,
+        dtype=output.dtype if output else None,
         label=(
-            f"`{term}` -> import `{candidate.import_target}` ({candidate.citation})"
+            f"`{term}` -> import `{target}` ({citation})"
+            if output
+            else f"`{term}` -> inspect `{target}`"
         ),
-        rulespec_file=candidate.rulespec_file,
+        rulespec_file=path,
     )

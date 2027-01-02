@@ -1701,7 +1701,7 @@ def test_rendering_and_planning_never_raise(tmp_path, case, data):
 # Selection code that runs before the budget (and on main) reads these
 # modules as text or YAML first and fails there: an invalid UTF-8 file in
 # `_expand_context_files`, a 3,000-deep nesting in the canonical-concept
-# resolver (`dependency_stubs._extract_embedded_source_text`). The budget
+# resolver (`dependency_stubs._parse_concept_module`). The budget
 # and the view handle both (`test_rendering_and_planning_never_raise`).
 _SELECTION_FAILS = {"invalid-utf8", "deep-nesting"}
 

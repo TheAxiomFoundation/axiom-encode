@@ -11,6 +11,16 @@ a dashboard.
 
 Module: [`src/axiom_encode/checks.py`](../src/axiom_encode/checks.py).
 
+## Canonical concept imports
+
+`ValidatorPipeline._check_resolved_canonical_concept_imports` uses the
+[prompt's concept matches](encodebench.md#resolved-canonical-concept-files).
+For a unique output, it reports a missing import from the defining file and
+identifies the matching output in the message. Any import that covers that
+file satisfies the check. A file supplied for lookup alone creates no import
+requirement. This helper runs in direct tests and has no production caller
+or registered check ID.
+
 ## Declare a check
 
 ```python
