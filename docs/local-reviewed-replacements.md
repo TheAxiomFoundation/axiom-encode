@@ -499,6 +499,7 @@ states and another one declares as an input, so encode the paragraph that is rea
 first, keep its module in the checkout, and name that module with
 `--required-import-rulespec-path` in the next encode. Without the option an
 encode copies only the first modules of its own directory into the context.
+A draft that does not import the named module fails, with and without `--apply`.
 
 The prompt says that the source text decides: a listed name is used only where
 the text of the unit states the rule.

@@ -16382,6 +16382,280 @@ rules:
         assert kwargs["required_import_paths"] == (required,)
         assert required not in kwargs["extra_context_paths"]
 
+    _REQUIRED_IMPORT = "us:statutes/99/2"
+    _MISSING_IMPORT = (
+        "Generated target must directly import at least one exported symbol from "
+        "required atomic module us:statutes/99/2"
+    )
+
+    def _required_import_draft(self, args, *, imports, rules="rules: []\n"):
+        """A draft that passed every other check, written where an encode puts it."""
+        from axiom_encode.harness.evals import EvalArtifactMetrics
+
+        result = self._make_eval_result(True)
+        output_file = args.output / result.runner / "statutes/26/1/j/2.yaml"
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        output_file.write_text(f"format: rulespec/v1\n{imports}{rules}")
+        result.output_file = str(output_file)
+        result.metrics = EvalArtifactMetrics(
+            compile_pass=True,
+            compile_issues=[],
+            ci_pass=True,
+            ci_issues=[],
+            embedded_source_present=True,
+            grounded_numeric_count=0,
+            ungrounded_numeric_count=0,
+            grounding=[],
+        )
+        return result
+
+    def _encode_with_required_import(self, args, results, *, overlay=(True, [], {})):
+        """Run `encode` with one required import; return (model call, exit code)."""
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        required = args.policy_repo_path / "us/statutes/99/2.yaml"
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((required,), (self._REQUIRED_IMPORT,)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval",
+                side_effect=[[result] for result in results],
+            ) as run,
+            # The binding to the source has its own tests and its own verdict.
+            patch("axiom_encode.cli._record_encode_source_binding"),
+            patch(
+                "axiom_encode.cli._validate_generated_encoding_in_policy_overlay",
+                return_value=overlay,
+            ),
+            patch(
+                "axiom_encode.cli._enforce_canonical_concept_registry",
+                return_value=[],
+            ),
+            patch("axiom_encode.cli._apply_generated_encoding_result") as applied,
+            patch.dict(os.environ, TEST_APPLY_SIGNING_ENV, clear=True),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+        applied.assert_not_called()
+        return run, exc_info.value.code
+
+    @pytest.mark.parametrize("apply", [False, True])
+    @pytest.mark.parametrize(
+        "imports",
+        [
+            "",
+            # Another module, the module without a symbol, and no list at all.
+            "imports:\n- us:statutes/99/20#amount\n",
+            "imports:\n- us:statutes/99/2\n",
+            "imports: 5\n",
+        ],
+    )
+    def test_encode_fails_a_draft_without_its_required_import(
+        self, capsys, tmp_path, apply, imports
+    ):
+        args = self._make_args(tmp_path, sync=False, apply=apply)
+        result = self._required_import_draft(args, imports=imports)
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 1
+        output = capsys.readouterr().out
+        assert self._MISSING_IMPORT in output
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["final_success"] is False
+        assert self._MISSING_IMPORT in json.dumps(outcome["validation_failures"])
+        if apply:
+            assert outcome["status"] == "apply_blocked_validation"
+            assert outcome["apply_error"] == self._MISSING_IMPORT
+        else:
+            assert outcome["status"] == "standalone_failed"
+            assert outcome["primary_error"] == (
+                "Generated RuleSpec failed CI validation"
+            )
+            assert "  success=False " in output
+            assert "  compile=yes ci=no\n" in output
+            assert result.failure_kind == "validation"
+            # The file of the draft stands beside the message.
+            assert (
+                f"required_import_issue={result.output_file}: {self._MISSING_IMPORT}"
+                in output
+            )
+
+    def test_encode_passes_a_draft_with_its_required_import(self, capsys, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        result = self._required_import_draft(
+            args, imports="imports:\n- us:statutes/99/2#amount\n"
+        )
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 0
+        output = capsys.readouterr().out
+        assert "required_import_issue" not in output
+        assert "  compile=yes ci=yes\n" in output
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["status"] == "standalone_validated"
+        assert outcome["final_success"] is True
+
+    def test_encode_fails_a_deferral_only_draft_without_its_required_import(
+        self, tmp_path
+    ):
+        args = self._make_args(tmp_path, sync=False)
+        result = self._required_import_draft(args, imports="")
+        result.metrics.deferred_only = True
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["status"] == "standalone_failed"
+
+    def test_a_unit_that_encodes_nothing_keeps_its_outcome(self, tmp_path):
+        from axiom_encode.harness.evals import NON_COMPUTATIONAL_ERROR
+
+        args = self._make_args(tmp_path, sync=False)
+        result = self._required_import_draft(args, imports="")
+        result.success = False
+        result.error = NON_COMPUTATIONAL_ERROR
+        result.metrics.non_computational = {"reason": "definitions"}
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["status"] == "standalone_non_computational"
+        assert outcome["final_success"] is False
+        assert result.metrics.ci_pass is True
+
+    def test_a_missing_required_import_goes_to_the_next_try(self, tmp_path):
+        args = self._make_args(
+            tmp_path,
+            sync=False,
+            escalation_enabled=True,
+            escalation_model="test-model",
+            escalate_after=2,
+        )
+        without = self._required_import_draft(args, imports="")
+        calls = []
+
+        def generate(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return [without]
+            return [
+                self._required_import_draft(
+                    args, imports="imports:\n- us:statutes/99/2#amount\n"
+                )
+            ]
+
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((tmp_path / "2.yaml",), (self._REQUIRED_IMPORT,)),
+            ),
+            patch("axiom_encode.cli.run_model_eval", side_effect=generate),
+            patch("axiom_encode.cli._record_encode_source_binding"),
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            cmd_encode(args)
+
+        assert exc_info.value.code == 0
+        assert len(calls) == 2
+        assert self._MISSING_IMPORT in str(calls[1]["validation_retry_feedback"])
+
+    def test_a_broken_model_call_keeps_its_own_failure(self, capsys, tmp_path):
+        args = self._make_args(tmp_path, sync=False)
+        result = self._required_import_draft(args, imports="")
+        result.success = False
+        result.error = "codex exited with status 1"
+
+        _run, exit_code = self._encode_with_required_import(args, [result])
+
+        assert exit_code == 1
+        assert "required_import_issue" not in capsys.readouterr().out
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["primary_error"] == "codex exited with status 1"
+        assert result.metrics.ci_issues == []
+
+    def test_an_apply_refused_without_a_cause_keeps_the_standalone_finding(
+        self, tmp_path
+    ):
+        args = self._make_args(tmp_path, sync=False, apply=True)
+        result = self._required_import_draft(args, imports="")
+        result.success = False
+        result.error = "Generated RuleSpec failed compile validation"
+        result.metrics.compile_pass = False
+        result.metrics.compile_issues = ["the real compile cause"]
+
+        _run, exit_code = self._encode_with_required_import(
+            args, [result], overlay=(False, [], {})
+        )
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        assert outcome["apply_error"].startswith("standalone_failed: ")
+        failures = json.dumps(outcome["validation_failures"])
+        assert "the real compile cause" in failures
+        assert self._MISSING_IMPORT in failures
+
+    @pytest.mark.parametrize(
+        ("imports", "kept"),
+        [("", False), ("imports:\n- us:statutes/99/2#amount\n", True)],
+    )
+    def test_a_repair_candidate_without_the_import_goes_to_the_model(
+        self, tmp_path, imports, kept
+    ):
+        from axiom_encode import cli as cli_module
+        from axiom_encode.harness.evals import ValidationRetryCandidate
+
+        args = self._make_args(tmp_path, sync=False)
+        args.required_import_rulespec_path = [Path("us/statutes/99/2.yaml")]
+        with (
+            patch(
+                "axiom_encode.cli._resolve_required_import_rulespec_paths",
+                return_value=((tmp_path / "2.yaml",), (self._REQUIRED_IMPORT,)),
+            ),
+            patch(
+                "axiom_encode.cli.run_model_eval", side_effect=RuntimeError("stop")
+            ) as run,
+            patch.dict(
+                os.environ,
+                {"AXIOM_CORPUS_RELEASE_PUBLIC_KEY": TEST_RELEASE_PUBLIC_KEY},
+                clear=True,
+            ),
+            pytest.raises(RuntimeError, match="stop"),
+        ):
+            cli_module._run_encode_attempt(
+                args,
+                model="test-model",
+                initial_retry_candidate=ValidationRetryCandidate(
+                    f"format: rulespec/v1\n{imports}rules: []\n", "[]\n"
+                ),
+            )
+        assert run.call_args.kwargs["accept_valid_retry_candidate"] is kept
+
+    def test_an_apply_refused_for_another_cause_names_the_import_too(self, tmp_path):
+        args = self._make_args(tmp_path, sync=False, apply=True)
+        result = self._required_import_draft(args, imports="")
+        other = "statutes/26/1/j/2.yaml: ci: another finding"
+
+        _run, exit_code = self._encode_with_required_import(
+            args, [result], overlay=(False, [other], {})
+        )
+
+        assert exit_code == 1
+        outcome = EncodingDB(args.db).get_recent_runs(limit=1)[0].outcome
+        # The first cause stays the error of the run.
+        assert outcome["apply_error"] == other
+        assert self._MISSING_IMPORT in json.dumps(outcome["validation_failures"])
+
     def _make_split_args(self, tmp_path, **overrides):
         args = self._make_args(
             tmp_path, citation="us/regulation/7/273/5/b/1", sync=False, **overrides
@@ -58606,6 +58880,32 @@ def test_required_generated_import_issues_require_each_module(tmp_path: Path):
         "Generated target must directly import at least one exported symbol from "
         "required atomic module us-ri:guidance/tax/page-2"
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "imports: [unclosed\n",
+        # These leave yaml.safe_load as no YAML error.
+        "module:\n  effective: 2026-13-45\n",
+        "module: !!bool private words\n",
+        None,
+    ],
+)
+def test_required_generated_import_issues_refuse_an_unreadable_draft(
+    tmp_path: Path, text
+):
+    rulespec = tmp_path / "target.yaml"
+    if text is not None:
+        rulespec.write_text(text, encoding="utf-8")
+
+    (issue,) = _required_generated_import_issues(rulespec, ("us:statutes/99/2",))
+
+    assert issue.startswith("cannot inspect generated required imports: ")
+    assert str(tmp_path) not in issue
+    assert "private words" not in issue
+    # Without a required import the draft is not read at all.
+    assert _required_generated_import_issues(rulespec, ()) == []
 
 
 def test_resolve_required_import_rulespec_paths_is_same_jurisdiction_and_tracked(
