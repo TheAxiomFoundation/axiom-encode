@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Final, Iterable, Mapping
 
+from .assembled_programs import is_assembled, needs_the_other_composer
 from .dated_rule_join import DatedRuleJoinError
 from .program_year_join import check_composed_program, stage_joined_checkout
 
@@ -3208,6 +3209,10 @@ def validate_replacement(
             )
     if enumerate_units(candidate_tree) != units:
         raise UniverseError("the candidate tree has other units than the base tree")
+    # Every program is composed below, and ``tools`` has one composer.
+    for program in units.programs:
+        if is_assembled(base_tree, program) or is_assembled(candidate_tree, program):
+            raise UniverseError(needs_the_other_composer(program))
     if primary not in units.modules:
         raise UniverseError(f"{primary} is not a module of the tree")
     if pin_cascade is None:
