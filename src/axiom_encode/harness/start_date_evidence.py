@@ -136,12 +136,15 @@ from dataclasses import field as dataclass_field
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from importlib import resources
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
 
+from axiom_encode import act_year_pages
 from axiom_encode.checks import IssueSubject, ValidationIssue, declare_check
+from axiom_encode.dating_words import CAN_DATE_WORDS
 from axiom_encode.harness import reviewed_date_readings
 from axiom_encode.harness.amendment_start_evidence import (
     AmendmentStarts,
@@ -845,6 +848,8 @@ class StartDateEvidence:
     # The text above the unit (:func:`_texts_above`), read for a replacement
     # only; ``None`` when it was not read, and then no start is carried.
     texts_above: tuple[str, ...] | None = None
+    # The reviewed record of the years that only belong to an Act's name.
+    act_year_page: act_year_pages.ActYearPage | None = None
     # Not compared: it holds the reader of the bound release.
     amendment_starts: AmendmentStarts | None = dataclass_field(
         default=None, compare=False
@@ -1185,8 +1190,15 @@ class StartDateEvidence:
                 + "; ".join(self.problems or ("source_as_of is missing",))
                 + ")"
             )
+        # A reviewed record names years that only belong to the name of an Act.
+        read_text = (
+            source_text
+            if self.act_year_page is None
+            or self.act_year_page.citation_path not in self.unit_citation_paths
+            else self.act_year_page.without_years(source_text)
+        )
         if text_prints_any_date(
-            without_manual_numbers(source_text, self.manual_prefixes)
+            without_manual_numbers(read_text, self.manual_prefixes)
         ):
             barriers.append(TEXT_PRINTS_A_DATE)
         if self._heading_dates_the_text():
@@ -1623,64 +1635,7 @@ _ACT_NAME_YEAR = re.compile(
     rf"{_SPACE}{_ACT_LOCATOR})"
     rf"{_ACT_NAME}"
 )
-_CAN_DATE_WORDS = (
-    # A stem with every ending, so that no form of the word is missed.
-    r"effect\w*",
-    "eff",
-    r"re-?enact\w*",
-    r"enact\w*",
-    r"pass(?:age|ed|es|ing)",
-    r"becom\w*",
-    "became",
-    r"adopt\w*",
-    r"sign(?:ed|ing|ature)",
-    "since",
-    "after",
-    r"afterwards?",
-    "thereafter",
-    "hereafter",
-    "before",
-    "prior",
-    r"previous(?:ly)?",
-    "earlier",
-    "later",
-    "until",
-    "till",
-    "through",
-    "thru",
-    "upon",
-    r"as\s+of",
-    r"time\s+of",
-    r"wake\s+of",
-    r"first\s+time",
-    r"first\s+appl\w*",
-    r"beg[aiu]n\w*",
-    r"commenc\w*",
-    r"start\w*",
-    r"end(?:s|ed|ing)?",
-    r"ceas\w*",
-    r"no\s+longer",
-    r"expir\w*",
-    r"sunset\w*",
-    r"terminat\w*",
-    r"date[sd]?",
-    r"in\s+force",
-    "operative",
-    r"retroactive(?:ly)?",
-    r"amend\w*",
-    r"repeal\w*",
-    r"revis\w*",
-    r"replac\w*",
-    r"chang\w*",
-    r"rais\w*",
-    r"increas\w*",
-    r"decreas\w*",
-    r"added",
-    "new",
-    "now",
-    r"(?:fiscal|calendar|tax|taxable|plan|program)\s+years?",
-)
-_CAN_DATE = re.compile(r"\b(?:" + "|".join(_CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
+_CAN_DATE = re.compile(r"\b(?:" + "|".join(CAN_DATE_WORDS) + r")\b", re.IGNORECASE)
 
 
 def _act_name_years(text: str) -> Iterator[tuple[int, int]]:
@@ -1738,15 +1693,20 @@ def _listed_section_years(text: str) -> Iterator[tuple[int, int]]:
                 yield start + member.start("number"), start + member.end("number")
 
 
-def _without_name_and_section_years(text: str) -> str:
-    """``text`` with each year blanked that is a section number or only names an Act."""
+def section_number_years(text: str) -> set[tuple[int, int]]:
+    """The places of the numbers that look like a year and are a section's."""
 
-    spans = {
+    return {
         *(match.span("year") for match in _SECTION_NUMBER_YEAR.finditer(text)),
         *(match.span("year") for match in _US_CODE_NUMBER_YEAR.finditer(text)),
         *_listed_section_years(text),
-        *_act_name_years(text),
     }
+
+
+def _without_name_and_section_years(text: str) -> str:
+    """``text`` with each year blanked that is a section number or only names an Act."""
+
+    spans = section_number_years(text) | set(_act_name_years(text))
     for start, end in sorted(spans, reverse=True):
         text = text[:start] + "#" * (end - start) + text[end:]
     return text
@@ -5421,6 +5381,7 @@ def candidate_start_date_evidence(
     *,
     amendment_context: bool = False,
     replaced_module: ReplacedModule | None = None,
+    rulespec_checkout: Path | None = None,
 ) -> StartDateEvidence:
     """The start-date evidence of a new candidate (:attr:`StartDateEvidence.basis_rule`).
 
@@ -5433,7 +5394,9 @@ def candidate_start_date_evidence(
     validator, the encoder prompt and the promotion manifest writer all build
     the evidence here. A replacement gives its ``replaced_module``: the text
     above the unit is then read for the carried start, also when a date in the
-    unit already bars the snapshot.
+    unit already bars the snapshot. ``rulespec_checkout`` is the checkout whose
+    Act-year records count (:func:`axiom_encode.act_year_pages.load_page`);
+    without one every printed year stays a date.
     """
 
     evidence = start_date_evidence_from_metadata(
@@ -5544,6 +5507,13 @@ def candidate_start_date_evidence(
             )
         ),
         replaced_module=replaced_module,
+        act_year_page=(
+            None
+            if resolved is None
+            else act_year_pages.load_page(
+                rulespec_checkout, corpus_citation_path, resolved.body
+            )
+        ),
         texts_above=(
             None
             if replaced_module is None or resolved is None

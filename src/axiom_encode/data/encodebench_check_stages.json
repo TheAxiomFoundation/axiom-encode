@@ -31,6 +31,8 @@
     "oracle": "oracle"
   },
   "checks": {
+    "act-year-pages:change": "out_of_encoder",
+    "act-year-pages:module": "out_of_encoder",
     "apply-plan:validation-binding": "out_of_encoder",
     "apply:test-expectation/engine-mismatch": "tests",
     "apply:test-input/wrong-type": "tests",
@@ -47,8 +49,8 @@
     "complete-source-unit:deferral/reason-imprecise": "structure",
     "complete-source-unit:deferral/status-with-rules": "structure",
     "complete-source-unit:effective-date/notes-unreadable": "values",
-    "complete-source-unit:effective-date/start-is-as-at-date": "values",
     "complete-source-unit:effective-date/snapshot-start-with-stated-date": "values",
+    "complete-source-unit:effective-date/start-is-as-at-date": "values",
     "complete-source-unit:effective-date/start-unsupported": "values",
     "complete-source-unit:effective-date/start-without-basis": "values",
     "complete-source-unit:formula-output/branch-without-output": "structure",

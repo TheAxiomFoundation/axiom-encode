@@ -790,7 +790,9 @@ versions), in this order (`start_basis`):
 - `snapshot`: it is `source_as_of` or the evidence floor, and nothing states
   a date: the unit text prints none (`text_prints_any_date`: every form that
   a metadata string can print, from one shared pattern set, and also a bare
-  year and a two-digit-year numeric date), no heading
+  year and a two-digit-year numeric date; a year that a reviewed record names
+  as part of an Act's name doesn't count, see "Reviewed Act years" below), no
+  heading
   recorded on the unit's row dates the unit's text, witnessed or not (it
   states no start, `heading_effective_date`, and does not look dated,
   `heading_looks_dated`), the row metadata was read and states none (no
@@ -886,6 +888,42 @@ it states a start, and a component row whose
 `source_as_of` differs from the unit's, or whose dates are not ISO dates,
 states a date that is no basis (`component_rows.source_as_of`). Each bars
 the snapshot.
+**Reviewed Act years.** "Built under Section 202 of the Housing Act of 1959"
+starts nothing. "With passage of the Fostering Success Act of 2008, the old
+criteria was eliminated" does, and no word test can tell the two apart in every
+text. A record in `unit-classification/act-years/<document>.json` of the RuleSpec
+checkout says it for one page and one exact text (`axiom_encode.act_year_pages`).
+
+- `scripts/act_year_record.py packet` writes the pages for two or more
+  independent readers, together with planted pages in which an Act does start a
+  rule. `record` writes the record from their verdict files. It refuses a reader
+  who misses a planted page, one reader in two files, readers who differ, a
+  confidence that is not high, a page whose stored text has another digest, and a
+  page on which a date is left.
+- The code reads the page again each time. The record opens nothing if the digest
+  of the text differs, if a year does not end the name of an Act at the recorded
+  place, if the year goes on (`1998-99`, `1977, 78 and 79`), or if a word such as "passage",
+  "effective", "since", "eliminated", "implemented" or "new" stands in the name or within 60
+  characters of it (`year_problems`; the words are those of
+  `axiom_encode.dating_words` and some more, without "through", "as amended"
+  behind a name, and the words of a few names such as "Deficit Reduction Act"). An
+  acronym counts only if it is one of a short list, such as WIA. The reach counts from the first
+  capitalized word of the name, also when the record has only a part of the name. A
+  sentence further away that points back ("From that year on") is for the readers.
+- Only the years that the record names are left out. A month, a day, a fiscal year
+  and every other year still bar the snapshot, and so does every other condition
+  above. `unchanged_since` takes the place of the snapshot, so a record opens it
+  under the same conditions.
+- The checkout that is validated gives the record. The prompt of an encode reads
+  the same file. A caller that names no checkout, such as EncodeBench, uses none.
+- The change guard admits a file of records only in this folder and form
+  (`act-year-pages:change`). A record can be added, or withdrawn with a reason; it
+  can't be edited or deleted. It lands before the module of its page, never with it
+  (`act-year-pages:module`). After a withdrawal a changed module of the page is
+  refused if a start has no other basis. The guard doesn't look for a missing
+  record: the start-date check refuses such a module before it is signed. A landed module that no change touches is
+  not judged again, so look it up when you withdraw a record.
+
 The validator, the encoder prompt and the promotion manifest writer build the
 evidence with the same function (`candidate_start_date_evidence`).
 

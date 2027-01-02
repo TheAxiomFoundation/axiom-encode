@@ -8272,6 +8272,7 @@ def prepare_eval_workspace(
             source_metadata,
             local_corpus_release,
             amendment_context=bool(amendment_documents),
+            rulespec_root=axiom_rules_path,
         ),
         publisher_history_notes_text=publisher_history_notes_text,
         importer_interface_text=importer_interface_text,
@@ -17923,8 +17924,13 @@ def _workspace_start_date_evidence(
     local_corpus_release: object | None,
     *,
     amendment_context: bool,
+    rulespec_root: Path | None = None,
 ) -> StartDateEvidence | None:
-    """The validator's start-date evidence for this workspace, or ``None``."""
+    """The validator's start-date evidence for this workspace, or ``None``.
+
+    ``rulespec_root`` is the jurisdiction content root of the encode. The
+    reviewed records of its checkout count here as they do in the validation.
+    """
 
     if local_corpus_release is None or not isinstance(source_metadata, Mapping):
         return None
@@ -17942,6 +17948,12 @@ def _workspace_start_date_evidence(
         local_corpus_release,
         amendment_context=amendment_context,
         replaced_module=_REPLACED_MODULE.get(),
+        rulespec_checkout=(
+            None
+            if rulespec_root is None
+            or canonical_rulespec_root_identity(rulespec_root) is None
+            else Path(rulespec_root).resolve().parent
+        ),
     )
 
 

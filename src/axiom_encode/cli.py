@@ -12869,6 +12869,7 @@ def _promote_reviewed_candidate(args):
                         normalized_source=unit["normalized_source"],
                         source_attestation=unit["source_attestation"],
                         local_corpus_release=local_corpus_release,
+                        rulespec_checkout=repo_path,
                     )
                     validated_policy = validation_execution.get("policy_pre_apply")
                     validated_waiver_set_sha256 = (
@@ -14031,6 +14032,7 @@ def _cmd_promote_reviewed_replacement(args) -> None:
                     normalized_source=normalized_source,
                     source_attestation=source_attestation,
                     local_corpus_release=local_corpus_release,
+                    rulespec_checkout=repo_path,
                     replaced_module=replaced_module,
                 )
                 validated_policy = validation_execution.get("policy_pre_apply")
@@ -14380,6 +14382,7 @@ def _add_promotion_start_basis(
     normalized_source: str,
     source_attestation: Mapping[str, object],
     local_corpus_release: LocalCorpusRelease,
+    rulespec_checkout: Path,
     replaced_module: ReplacedModule | None = None,
 ) -> None:
     """Add the code-computed ``start_basis`` while its writer is on (#2212).
@@ -14408,6 +14411,7 @@ def _add_promotion_start_basis(
         local_corpus_release=local_corpus_release,
         amendment_context=amendment_context,
         replaced_module=replaced_module,
+        rulespec_checkout=rulespec_checkout,
     )
     if entries is not None:
         payload[_start_basis_manifest.FIELD] = entries
@@ -36013,11 +36017,16 @@ def _guard_reviewed_row_issues(
     module that still defers a branch whose decision was withdrawn is refused
     here, also when it was signed before the withdrawal.
 
+    The Act-year records of ``unit-classification/act-years/`` have the same
+    order: first the record, then the module
+    (:mod:`axiom_encode.act_year_pages`).
+
     A module that is not valid YAML goes to ``unparsed_modules``: the caller
     refuses it beside the later findings of the guard. A module that no step may
     load ends the guard here.
     """
 
+    from axiom_encode import act_year_pages
     from axiom_encode import reviewed_unit_rows as reviewed
 
     from .source_hash import _MAX_RULESPEC_YAML_BYTES
@@ -36025,7 +36034,10 @@ def _guard_reviewed_row_issues(
 
     root = repo_path.resolve()
     files = sorted({path for path in changed if reviewed.is_classification_path(path)})
+    record_files = [path for path in files if act_year_pages.is_act_years_path(path)]
+    files = [path for path in files if path not in record_files]
     modules: list[tuple[str, dict[str, Any], str]] = []
+    dated_modules: list[tuple[str, str, dict[str, Any], str]] = []
     unreadable: list[Any] = []
     for relative in sorted(set(changed)):
         if (
@@ -36054,9 +36066,10 @@ def _guard_reviewed_row_issues(
         except (OSError, ValueError, RecursionError, OversizedDraftError) as exc:
             unreadable.append(reviewed.unreadable_module_issue(relative, exc))
             continue
+        dated_modules.append((relative, source, payload, citation))
         if module.get("deferred_outputs"):
             modules.append((relative, payload, citation))
-    if not files and not modules:
+    if not files and not record_files and not dated_modules:
         return unreadable
     head = reviewed.checkout_row_files(repo_path)
     # Without a base the change is the work tree against its own commit. The
@@ -36085,7 +36098,67 @@ def _guard_reviewed_row_issues(
                 ),
             )
         )
+    readable_records = []
+    for relative in record_files:
+        found = act_year_pages.change_issues(relative, base.raw, head.raw)
+        issues.extend(found)
+        if not found:
+            readable_records.append(relative)
+    for relative, source, payload, citation in dated_modules:
+        issues.extend(
+            act_year_pages.module_issues(
+                relative,
+                citation_path=citation,
+                base=base.raw,
+                head=head.raw,
+                changed_files=readable_records,
+                starts_without_basis=partial(
+                    _guard_starts_without_basis,
+                    source,
+                    payload,
+                    citation,
+                    local_corpus_release,
+                ),
+            )
+        )
     return issues
+
+
+def _guard_starts_without_basis(
+    source: str,
+    payload: dict[str, Any],
+    citation: str,
+    local_corpus_release: LocalCorpusRelease,
+    withdrawn: Sequence[Any],
+) -> list[str]:
+    """The module's starts that only a withdrawn record of the pinned text opened."""
+
+    from axiom_encode import act_year_pages
+    from axiom_encode.harness.start_date_evidence import (
+        candidate_start_date_evidence,
+        module_start_bases,
+    )
+
+    resolved = resolve_local_corpus_source(citation, local_corpus_release)
+    text = act_year_pages.scanned_text(resolved.body)
+    if act_year_pages.text_sha256(text) not in {
+        page.source_text_sha256 for page in withdrawn
+    }:
+        return []
+    evidence = candidate_start_date_evidence(
+        citation,
+        {"source_attestation": resolved.to_attestation()},
+        local_corpus_release,
+    )
+    return sorted(
+        {
+            str(record.effective_from)
+            for record in module_start_bases(
+                payload, text, evidence=evidence, raw_content=source
+            )
+            if record.basis is None
+        }
+    )
 
 
 def _guard_unproven_deferrals(

@@ -41156,6 +41156,7 @@ class ValidatorPipeline:
                     self.local_corpus_release,
                     amendment_context=amendment_context,
                     replaced_module=self.replaced_module,
+                    rulespec_checkout=self._rulespec_checkout(),
                 ),
                 predecessor_rulespec=self.repair_predecessor_rulespec,
                 amendment_starts=(
@@ -41189,6 +41190,15 @@ class ValidatorPipeline:
             corpus_citation_path,
             attestation,
         )
+
+    def _rulespec_checkout(self) -> Path | None:
+        """The checkout that this run validates; its reviewed records count."""
+
+        try:
+            return _rulespec_checkout_root_for_active_path(self.policy_repo_path)
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("No RuleSpec checkout for reviewed records: %s", exc)
+            return None
 
     def _release_page_text(self, citation_path: str) -> str | None:
         """The text of one page of the bound corpus release, or ``None``."""
