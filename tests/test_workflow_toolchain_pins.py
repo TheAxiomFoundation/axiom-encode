@@ -53,7 +53,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from tests import workflow_shell
-from tests.environment_assertions import Names
+from tests.environment_assertions import Names, environment_variable
 from tests.workflow_shell import Command, UnanalyzableScript
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1835,6 +1835,131 @@ def test_another_way_to_install_uv_is_caught(monkeypatch, mutation):
     )
     with pytest.raises(AssertionError):
         test_uv_is_installed_in_three_tries()
+
+
+LOCKED_INSTALL = """\
+for limit in 5m 5m 30m; do
+  if timeout --kill-after=10s "$limit" uv sync --locked --python {python} --extra dev; then
+    exit 0
+  fi
+  echo "::warning::The install failed or took longer than $limit."
+  rm -rf .venv
+done
+exit 1
+"""
+
+
+def _locked_installs() -> dict[str, list[dict]]:
+    return {
+        job_name: steps
+        for job_name, job in dict(_workflows())["ci.yml"]["jobs"].items()
+        if (
+            steps := [
+                step
+                for step in job.get("steps", [])
+                if "uv sync" in step.get("run", "")
+            ]
+        )
+    }
+
+
+def test_ci_installs_the_locked_set_in_three_tries_with_a_limit():
+    # A clone of axiom-oracles that hangs held one shard for 57 minutes. Exact,
+    # with no other key, so that no step can pass without a finished install.
+    matrix = "${{ matrix.python-version }}"
+    assert _locked_installs() == {
+        job_name: [
+            {
+                "name": "Install locked dependencies",
+                "run": LOCKED_INSTALL.format(python=python),
+            }
+        ]
+        for job_name, python in {
+            "test": matrix,
+            "real-engine": "3.13",
+            "locked-builds": matrix,
+            "quick-tests": "3.13",
+            "lint": "3.13",
+            "replay-benchmark": "3.13",
+        }.items()
+    }
+
+
+def test_each_ci_job_installs_the_locked_set_once():
+    # Read by the command reader, so that an option before `sync` hides nothing.
+    jobs = [
+        where.partition("[")[0]
+        for where, invocation in _uv_invocations()
+        if where.startswith("ci.yml:") and invocation.subcommand == "sync"
+    ]
+    assert sorted(jobs) == sorted(f"ci.yml:{job}" for job in _locked_installs())
+
+
+def test_a_job_that_installs_leaves_time_for_the_third_try():
+    # Two tries of five minutes, then a third that works, and the job's own work.
+    jobs = dict(_workflows())["ci.yml"]["jobs"]
+    for job_name in _locked_installs():
+        assert jobs[job_name].get("timeout-minutes", 360) >= 30, job_name
+
+
+HANGS = "sleep 900"
+# Ends only with the KILL that follows an ignored TERM.
+IGNORES_TERM = "trap '' TERM; touch ignores-term; while true; do sleep 1; done"
+
+
+@pytest.mark.skipif(shutil.which("timeout") is None, reason="needs GNU timeout")
+@pytest.mark.parametrize(
+    ("tries", "status"),
+    [
+        (["exit 0"], 0),
+        (["exit 1", "exit 0"], 0),
+        ([HANGS, "exit 0"], 0),
+        ([IGNORES_TERM, "exit 0"], 0),
+        (["exit 2", HANGS, "exit 0"], 0),
+        (["exit 1", "exit 1", "exit 1"], 1),
+        ([HANGS, HANGS, HANGS], 1),
+    ],
+    ids=[
+        "works",
+        "fails-once",
+        "hangs-once",
+        "hangs-and-ignores-term",
+        "third-try-works",
+        "fails-three-times",
+        "hangs-three-times",
+    ],
+)
+def test_a_locked_install_that_fails_or_hangs_is_tried_again(tmp_path, tries, status):
+    # Each try knows itself by its limit, and only one that hangs has a short
+    # one. So a busy machine can't change what a try does. The one that ignores
+    # TERM gets longer, to set its trap.
+    limits = [
+        f"{ {HANGS: 3, IGNORES_TERM: 15}.get(command, 300) }.{number}s"
+        for number, command in enumerate((tries + ["exit 9"] * 2)[:3], 1)
+    ]
+    for limit, command in zip(limits, tries):
+        # A try that finds an earlier one's .venv ends the test as red.
+        (tmp_path / f"try-{limit}").write_text(
+            f"[ ! -e .venv ] || {{ echo LEFTOVER; exit 9; }}\nmkdir .venv\n{command}\n"
+        )
+    (tmp_path / "uv").write_text(f'#!/bin/bash\nexec bash "{tmp_path}/try-$limit"\n')
+    (tmp_path / "uv").chmod(0o755)
+    script = LOCKED_INSTALL.format(python="3.13")
+    script = script.replace("5m 5m 30m", " ".join(limits)).replace("=10s", "=1s")
+    result = subprocess.run(
+        ["bash", "-e", "-c", f"export limit\n{script}"],
+        cwd=tmp_path,
+        env=Names({"PATH": f"{tmp_path}{os.pathsep}{environment_variable('PATH')}"}),
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert result.returncode == status, result.stderr
+    assert result.stdout.count("::warning::") == len(tries) - (status == 0)
+    assert "LEFTOVER" not in result.stdout
+    assert (tmp_path / "ignores-term").exists() == (IGNORES_TERM in tries)
+    # A failed install leaves nothing, a finished one its .venv.
+    assert (tmp_path / ".venv").exists() == (status == 0)
 
 
 def _environment_jobs():
