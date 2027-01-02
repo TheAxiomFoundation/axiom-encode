@@ -1,0 +1,1 @@
+A run that replaces a signed file stops before it compiles anything if the repository has a program file that `axiom-encode programs assemble` wrote: the run composes every program, and it has only the composer of the ordinary ones. The check of a composition through such a program stops with the same sentence, and counts as a step that gave no result.
