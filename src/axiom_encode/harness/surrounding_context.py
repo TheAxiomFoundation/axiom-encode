@@ -878,9 +878,16 @@ def ancestor_texts(
 
 
 def page_blocks(
-    citation_path: str, rows: Mapping[str, ActiveCorpusBodyRow]
+    citation_path: str,
+    rows: Mapping[str, ActiveCorpusBodyRow],
+    *,
+    at_any_length: bool = False,
 ) -> SurroundingContext:
-    """The other blocks of the manual page of a block unit."""
+    """The other blocks of the manual page of a block unit.
+
+    ``at_any_length`` gives them also when they are too long to show, to a caller
+    that compares them.
+    """
 
     unit = _PAGE_BLOCK_PATH.fullmatch(citation_path)
     if unit is None or citation_path not in rows:
@@ -900,7 +907,7 @@ def page_blocks(
             others.append((int(other.group("number")), row))
     others.sort(key=lambda item: item[0])
     characters = sum(len(row.body) for _, row in others)
-    if characters > PAGE_BLOCK_TEXT_LIMIT:
+    if characters > PAGE_BLOCK_TEXT_LIMIT and not at_any_length:
         return SurroundingContext(incomplete=IncompleteContext(page, characters))
     return SurroundingContext(
         page_blocks=tuple(
